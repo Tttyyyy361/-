@@ -340,90 +340,70 @@ export default function EntryComposerModal({
               </div>
             )}
 
-            {/* Uploaded Photos with Cover Picker + Optional Per-Photo Caption */}
+            {/* Clean Compact Photo Grid with Cover Star & Reorder */}
             {photos.length > 0 && (
-              <div className="space-y-2.5 pt-1">
+              <div className="space-y-2 pt-1">
                 <div className="text-xs text-muted">
-                  已选 {photos.length} 张照片（点 ⭐ 可选作合集封面，每张可写一句小备注）
+                  已选 {photos.length} 张（点 ⭐ 设为合集封面，箭头调整顺序）
                 </div>
-                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                <div className="grid grid-cols-3 sm:grid-cols-4 gap-2">
                   {photos.map((photo, idx) => {
                     const isCover = (coverPhotoId || photos[0]?.id) === photo.id;
                     return (
                       <div
                         key={photo.id}
-                        className={`flex gap-2.5 p-2 rounded-2xl border bg-paper/40 ${
-                          isCover ? 'border-accent bg-accent-soft/25' : 'border-borderWarm'
+                        className={`relative aspect-square rounded-xl overflow-hidden bg-paper border ${
+                          isCover ? 'border-accent ring-2 ring-accent/25' : 'border-borderWarm'
                         }`}
                       >
-                        <div className="relative w-20 h-20 rounded-xl overflow-hidden bg-paper shrink-0">
-                          <img
-                            src={photo.thumbUrl}
-                            alt={photo.originalFilename}
-                            className="w-full h-full object-cover"
-                          />
-                          {isCover && (
-                            <span className="absolute bottom-0 inset-x-0 bg-accent/90 text-white text-[9px] text-center py-0.5">
-                              合集封面
-                            </span>
-                          )}
-                        </div>
-                        <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
-                          <input
-                            type="text"
-                            value={captions[photo.id] || ''}
-                            onChange={(e) =>
-                              setCaptions((prev) => ({ ...prev, [photo.id]: e.target.value }))
-                            }
-                            placeholder="这张图的小细节（选填）"
-                            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-borderWarm text-xs text-ink focus:outline-none focus:border-accent"
-                          />
-                          <div className="flex items-center justify-between text-[11px] text-muted">
-                            <span>{photo.hasOriginal ? '含原图' : formatBytes(photo.hdSize)}</span>
-                            <div className="flex items-center gap-1">
+                        <img
+                          src={photo.thumbUrl}
+                          alt=""
+                          className="w-full h-full object-cover"
+                        />
+                        <button
+                          type="button"
+                          onClick={() => setCoverPhotoId(photo.id)}
+                          className={`absolute top-1 left-1 px-1.5 py-0.5 rounded-full text-[10px] flex items-center gap-0.5 transition ${
+                            isCover
+                              ? 'bg-accent text-white font-medium'
+                              : 'bg-black/55 text-white/90 hover:bg-accent'
+                          }`}
+                          title="设为封面"
+                        >
+                          <Star className={`w-3 h-3 ${isCover ? 'fill-current' : ''}`} />
+                          {isCover && <span>封面</span>}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => removePhoto(photo)}
+                          className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/60 hover:bg-red-600 text-white flex items-center justify-center transition"
+                          title="移除"
+                        >
+                          <X className="w-3.5 h-3.5" />
+                        </button>
+                        {photos.length > 1 && (
+                          <div className="absolute bottom-1 right-1 flex gap-0.5">
+                            {idx > 0 && (
                               <button
                                 type="button"
-                                onClick={() => setCoverPhotoId(photo.id)}
-                                className={`p-1 rounded-md transition ${
-                                  isCover
-                                    ? 'text-accent bg-accent-soft'
-                                    : 'hover:bg-white text-muted hover:text-accent'
-                                }`}
-                                title="设为封面"
+                                onClick={() => movePhoto(idx, -1)}
+                                className="w-5 h-5 rounded bg-black/55 text-white flex items-center justify-center"
                               >
-                                <Star className="w-3.5 h-3.5" />
+                                <ArrowLeft className="w-3 h-3" />
                               </button>
-                              {idx > 0 && (
-                                <button
-                                  type="button"
-                                  onClick={() => movePhoto(idx, -1)}
-                                  className="p-1 rounded-md hover:bg-white"
-                                  title="往前移"
-                                >
-                                  <ArrowLeft className="w-3.5 h-3.5" />
-                                </button>
-                              )}
-                              {idx < photos.length - 1 && (
-                                <button
-                                  type="button"
-                                  onClick={() => movePhoto(idx, 1)}
-                                  className="p-1 rounded-md hover:bg-white"
-                                  title="往后移"
-                                >
-                                  <ArrowRight className="w-3.5 h-3.5" />
-                                </button>
-                              )}
+                            )}
+                            {idx < photos.length - 1 && (
                               <button
                                 type="button"
-                                onClick={() => removePhoto(photo)}
-                                className="p-1 rounded-md hover:bg-red-50 hover:text-red-600"
-                                title="移除"
+                                onClick={() => movePhoto(idx, 1)}
+                                className="w-5 h-5 rounded bg-black/55 text-white flex items-center justify-center"
                               >
-                                <X className="w-3.5 h-3.5" />
+                                <ArrowRight className="w-3 h-3" />
                               </button>
-                            </div>
+                            )}
                           </div>
-                        </div>
+                        )}
                       </div>
                     );
                   })}
