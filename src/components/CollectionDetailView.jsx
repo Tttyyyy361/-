@@ -314,11 +314,14 @@ export default function CollectionDetailView({
           )}
         </div>
       ) : viewMode === 'grid' ? (
-        <div className="grid grid-cols-2 sm:grid-cols-3 gap-1 sm:gap-1.5 -mx-4 sm:mx-0 sm:rounded-2xl overflow-hidden">
+        <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
           {photos.map((photo, idx) => {
             const isCover = photo.id === entry.coverPhotoId;
             return (
-              <div key={photo.id} className="relative group aspect-square bg-[#EAE4DC]">
+              <div
+                key={photo.id}
+                className="relative group aspect-square rounded-2xl overflow-hidden bg-white shadow-[0_2px_10px_rgba(44,38,35,0.05)]"
+              >
                 <button
                   type="button"
                   onClick={() => onOpenLightbox(photos, idx)}
@@ -363,65 +366,66 @@ export default function CollectionDetailView({
           })}
         </div>
       ) : (
-        /* Pure Seamless Edge-to-Edge Vertical Photo Roll */
-        <div className="-mx-4 sm:mx-0 sm:rounded-3xl overflow-hidden bg-[#181615] shadow-sm">
-          <div className="flex flex-col gap-[3px]">
-            {photos.map((photo, idx) => {
-              const isCover = photo.id === entry.coverPhotoId;
-              return (
-                <div key={photo.id} className="relative group bg-[#181615]">
-                  <img
-                    src={photo.hdUrl}
-                    alt=""
-                    loading={idx < 2 ? 'eager' : 'lazy'}
-                    onClick={() => onOpenLightbox(photos, idx)}
-                    className="w-full h-auto block cursor-zoom-in select-none"
-                  />
+        /* Airy Magazine-Style Photo Roll (Clean breathing room, zero clutter) */
+        <div className="flex flex-col gap-3.5 sm:gap-5">
+          {photos.map((photo, idx) => {
+            const isCover = photo.id === entry.coverPhotoId;
+            return (
+              <div
+                key={photo.id}
+                className="relative group rounded-2xl sm:rounded-3xl overflow-hidden bg-white shadow-[0_3px_16px_rgba(44,38,35,0.06)]"
+              >
+                <img
+                  src={photo.hdUrl}
+                  alt=""
+                  loading={idx < 2 ? 'eager' : 'lazy'}
+                  onClick={() => onOpenLightbox(photos, idx)}
+                  className="w-full h-auto block cursor-zoom-in select-none"
+                />
 
-                  {/* Zero clutter during normal viewing; only appears in Manage Mode or desktop hover */}
-                  {canModify && (
-                    <div
-                      className={`absolute top-3 right-3 flex items-center gap-1.5 transition-opacity ${
-                        managePhotos
-                          ? 'opacity-100'
-                          : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'
-                      }`}
-                    >
-                      {isCover ? (
-                        <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent/90 text-white text-[11px] font-medium backdrop-blur-sm">
-                          <Star className="w-3 h-3 fill-current" />
-                          当前封面
-                        </span>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            handleSetCover(photo.id);
-                          }}
-                          className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/60 hover:bg-accent text-white text-[11px] backdrop-blur-sm transition"
-                        >
-                          <Star className="w-3 h-3" />
-                          设为封面
-                        </button>
-                      )}
+                {/* Zero clutter during normal viewing; only appears in Manage Mode or desktop hover */}
+                {canModify && (
+                  <div
+                    className={`absolute top-3 right-3 flex items-center gap-1.5 transition-opacity ${
+                      managePhotos
+                        ? 'opacity-100'
+                        : 'opacity-0 pointer-events-none sm:group-hover:opacity-100 sm:group-hover:pointer-events-auto'
+                    }`}
+                  >
+                    {isCover ? (
+                      <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-accent/90 text-white text-[11px] font-medium backdrop-blur-sm">
+                        <Star className="w-3 h-3 fill-current" />
+                        当前封面
+                      </span>
+                    ) : (
                       <button
                         type="button"
                         onClick={(e) => {
                           e.stopPropagation();
-                          handleRemovePhoto(photo);
+                          handleSetCover(photo.id);
                         }}
-                        className="p-1.5 rounded-full bg-black/60 hover:bg-red-600 text-white backdrop-blur-sm transition"
-                        title="删除这张照片"
+                        className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/60 hover:bg-accent text-white text-[11px] backdrop-blur-sm transition"
                       >
-                        <Trash2 className="w-3.5 h-3.5" />
+                        <Star className="w-3 h-3" />
+                        设为封面
                       </button>
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        handleRemovePhoto(photo);
+                      }}
+                      className="p-1.5 rounded-full bg-black/60 hover:bg-red-600 text-white backdrop-blur-sm transition"
+                      title="删除这张照片"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                )}
+              </div>
+            );
+          })}
         </div>
       )}
 
