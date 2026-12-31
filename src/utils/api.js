@@ -53,9 +53,16 @@ export const api = {
     return request(`/api/entries/calendar?${qs.toString()}`);
   },
   getTags: () => request('/api/entries/tags'),
+  getEntry: (id) => request(`/api/entries/${id}`),
   createEntry: (payload) => request('/api/entries', { method: 'POST', body: payload }),
   updateEntry: (id, payload) => request(`/api/entries/${id}`, { method: 'PUT', body: payload }),
   deleteEntry: (id) => request(`/api/entries/${id}`, { method: 'DELETE' }),
+  appendEntryPhotos: (id, photoIds) =>
+    request(`/api/entries/${id}/photos`, { method: 'POST', body: { photoIds } }),
+  setEntryCover: (id, photoId) =>
+    request(`/api/entries/${id}/cover`, { method: 'PATCH', body: { photoId } }),
+  updatePhotoCaption: (photoId, caption) =>
+    request(`/api/photos/${photoId}/caption`, { method: 'PATCH', body: { caption } }),
 
   uploadPhotos: (files, keepOriginal = false, onProgress) => {
     return new Promise((resolve, reject) => {

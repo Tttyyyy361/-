@@ -10,6 +10,7 @@ import {
   MapPin,
   Pin,
   Sparkles,
+  Star,
   Tag,
   X,
 } from 'lucide-react';
@@ -40,8 +41,10 @@ export default function EntryComposerModal({
     '';
 
   const [notebookId, setNotebookId] = useState(initialNbId);
-  const [entryDate, setEntryDate] = useState(editingEntry?.entryDate || defaultDate || getTodayStr());
   const [title, setTitle] = useState(editingEntry?.title || '');
+  const [entryDate, setEntryDate] = useState(editingEntry?.entryDate || defaultDate || getTodayStr());
+  const [endDate, setEndDate] = useState(editingEntry?.endDate || '');
+  const [showEndDate, setShowEndDate] = useState(Boolean(editingEntry?.endDate));
   const [content, setContent] = useState(editingEntry?.content || '');
   const [mood, setMood] = useState(editingEntry?.mood || '');
   const [weather, setWeather] = useState(editingEntry?.weather || '');
@@ -50,6 +53,16 @@ export default function EntryComposerModal({
   const [tagInput, setTagInput] = useState('');
   const [isPinned, setIsPinned] = useState(Boolean(editingEntry?.isPinned));
   const [photos, setPhotos] = useState(editingEntry?.photos || []);
+  const [coverPhotoId, setCoverPhotoId] = useState(
+    editingEntry?.coverPhotoId || editingEntry?.photos?.[0]?.id || null
+  );
+  const [captions, setCaptions] = useState(() => {
+    const map = {};
+    for (const p of editingEntry?.photos || []) {
+      if (p.caption) map[p.id] = p.caption;
+    }
+    return map;
+  });
   const [keepOriginal, setKeepOriginal] = useState(Boolean(settings?.defaultKeepOriginal));
 
   const [uploading, setUploading] = useState(false);
@@ -83,9 +96,14 @@ export default function EntryComposerModal({
         setUploadProgress(Math.min(95, pct));
       });
       const newPhotos = res.photos || [];
-      setPhotos((prev) => [...prev, ...newPhotos]);
+      setPhotos((prev) => {
+        const merged = [...prev, ...newPhotos];
+        if (!coverPhotoId && merged[0]) {
+          setCoverPhotoId(merged[0].id);
+        }
+        return merged;
+      });
 
-      // Offer smart EXIF date suggestion if a photo was taken on another day
       const firstExif = newPhotos.find((p) => p.takenAt)?.takenAt;
       if (firstExif) {
         const exifYmd = firstExif.slice(0, 10);
@@ -107,7 +125,13 @@ export default function EntryComposerModal({
   }
 
   function removePhoto(photo) {
-    setPhotos((prev) => prev.filter((p) => p.id !== photo.id));
+    setPhotos((prev) => {
+      const next = prev.filter((p) => p.id !== photo.id);
+      if (coverPhotoId === photo.id) {
+        setCoverPhotoId(next[0]?.id || null);
+      }
+      return next;
+    });
     if (!photo.entryId) {
       api.deletePhoto(photo.id).catch(() => {});
     }
@@ -140,11 +164,10 @@ export default function EntryComposerModal({
       return;
     }
     if (!title.trim() && !content.trim() && photos.length === 0) {
-      setError('写几句话或至少拍一张照片再保存吧');
+      setError('请给合集起个名字，或者先拍几张照片吧');
       return;
     }
 
-    // Flush any unfinished tag text
     let finalTags = [...tags];
     const pendingTag = tagInput.trim().replace(/^#/, '');
     if (pendingTag && !finalTags.includes(pendingTag)) {
@@ -158,12 +181,15 @@ export default function EntryComposerModal({
         title,
         content,
         entryDate,
+        endDate: showEndDate && endDate && endDate >= entryDate ? endDate : '',
+        coverPhotoId: coverPhotoId || photos[0]?.id || null,
         mood,
         weather,
         location,
         tags: finalTags,
         isPinned,
         photoIds: photos.map((p) => p.id),
+        photoCaptions: captions,
       };
       const res = editingEntry
         ? await api.updateEntry(editingEntry.id, payload)
@@ -189,19 +215,17 @@ export default function EntryComposerModal({
             取消
           </button>
 
-          <div className="flex items-center gap-2">
-            <select
-              value={notebookId}
-              onChange={(e) => setNotebookId(Number(e.target.value))}
-              className="text-sm font-medium text-ink bg-paper border border-borderWarm rounded-full px-3.5 py-1.5 focus:outline-none focus:border-accent"
-            >
-              {writableNotebooks.map((nb) => (
-                <option key={nb.id} value={nb.id}>
-                  {nb.icon} {nb.name} ({nb.scope === 'shared' ? '家庭共享' : '私密'})
-                </option>
-              ))}
-            </select>
-          </div>
+          <select
+            value={notebookId}
+            onChange={(e) => setNotebookId(Number(e.target.value))}
+            className="text-sm font-medium text-ink bg-paper border border-borderWarm rounded-full px-3.5 py-1.5 focus:outline-none focus:border-accent"
+          >
+            {writableNotebooks.map((nb) => (
+              <option key={nb.id} value={nb.id}>
+                {nb.icon} {nb.name} ({nb.scope === 'shared' ? '家庭共享' : '私密'})
+              </option>
+            ))}
+          </select>
 
           <button
             type="button"
@@ -210,7 +234,7 @@ export default function EntryComposerModal({
             className="inline-flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-accent hover:bg-accent-hover disabled:opacity-50 text-white text-sm font-medium transition shadow-sm"
           >
             {saving ? <Loader2 className="w-4 h-4 animate-spin" /> : <Check className="w-4 h-4" />}
-            <span>{editingEntry ? '保存' : '发布'}</span>
+            <span>{editingEntry ? '保存合集' : '创建合集'}</span>
           </button>
         </div>
 
@@ -222,7 +246,25 @@ export default function EntryComposerModal({
             </div>
           )}
 
-          {/* Photo Capture & Upload Panel */}
+          {/* Collection Title & Details */}
+          <div className="bg-white rounded-2xl border border-borderWarm p-4 space-y-3">
+            <input
+              type="text"
+              value={title}
+              onChange={(e) => setTitle(e.target.value)}
+              placeholder="合集名称（如：深圳湾看海鸥 / 宝宝1岁生日 / 三亚亲子游）"
+              className="w-full text-base sm:text-lg font-serif font-bold text-ink placeholder:text-muted/60 focus:outline-none border-b border-borderWarm/70 pb-2.5"
+            />
+            <textarea
+              value={content}
+              onChange={(e) => setContent(e.target.value)}
+              placeholder="记录这次的点滴细节、趣事、对话或心情，以后翻看合集一眼就能回想起来..."
+              rows={4}
+              className="w-full text-[15px] leading-relaxed text-ink placeholder:text-muted/60 focus:outline-none resize-y min-h-[100px]"
+            />
+          </div>
+
+          {/* Photo Capture & Batch Upload Panel */}
           <div className="bg-white rounded-2xl border border-borderWarm p-4 space-y-3">
             <div className="grid grid-cols-2 gap-2.5">
               <button
@@ -241,11 +283,10 @@ export default function EntryComposerModal({
                 className="flex items-center justify-center gap-2 py-3 rounded-xl bg-paper hover:bg-borderWarm/50 text-ink font-medium text-sm border border-borderWarm transition"
               >
                 <ImagePlus className="w-4 h-4 text-sage" />
-                <span>相册多选</span>
+                <span>批量选图入合集</span>
               </button>
             </div>
 
-            {/* Hidden Native File Inputs */}
             <input
               ref={cameraInputRef}
               type="file"
@@ -263,7 +304,6 @@ export default function EntryComposerModal({
               onChange={(e) => handleFilesSelected(e.target.files)}
             />
 
-            {/* Keep-Original Toggle */}
             <label className="flex items-center justify-between gap-2 text-xs text-muted cursor-pointer pt-0.5">
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-accent" />
@@ -282,7 +322,6 @@ export default function EntryComposerModal({
               />
             </label>
 
-            {/* Upload Progress */}
             {uploading && (
               <div className="space-y-1.5">
                 <div className="flex items-center justify-between text-xs text-accent">
@@ -301,63 +340,100 @@ export default function EntryComposerModal({
               </div>
             )}
 
-            {/* Uploaded Photos Preview Grid */}
+            {/* Uploaded Photos with Cover Picker + Optional Per-Photo Caption */}
             {photos.length > 0 && (
-              <div className="grid grid-cols-3 sm:grid-cols-4 gap-2.5 pt-1">
-                {photos.map((photo, idx) => (
-                  <div
-                    key={photo.id}
-                    className="relative group aspect-square rounded-xl overflow-hidden bg-paper border border-borderWarm"
-                  >
-                    <img
-                      src={photo.thumbUrl}
-                      alt={photo.originalFilename}
-                      className="w-full h-full object-cover"
-                    />
-                    <button
-                      type="button"
-                      onClick={() => removePhoto(photo)}
-                      className="absolute top-1 right-1 w-6 h-6 rounded-full bg-black/65 text-white flex items-center justify-center hover:bg-red-600 transition"
-                      title="移除"
-                    >
-                      <X className="w-3.5 h-3.5" />
-                    </button>
-                    <div className="absolute bottom-1 left-1 right-1 flex items-center justify-between">
-                      <span className="px-1.5 py-0.5 rounded bg-black/55 text-white text-[10px]">
-                        {photo.hasOriginal ? '原图' : formatBytes(photo.hdSize)}
-                      </span>
-                      {photos.length > 1 && (
-                        <div className="flex gap-0.5">
-                          {idx > 0 && (
-                            <button
-                              type="button"
-                              onClick={() => movePhoto(idx, -1)}
-                              className="w-5 h-5 rounded bg-black/55 text-white flex items-center justify-center"
-                            >
-                              <ArrowLeft className="w-3 h-3" />
-                            </button>
-                          )}
-                          {idx < photos.length - 1 && (
-                            <button
-                              type="button"
-                              onClick={() => movePhoto(idx, 1)}
-                              className="w-5 h-5 rounded bg-black/55 text-white flex items-center justify-center"
-                            >
-                              <ArrowRight className="w-3 h-3" />
-                            </button>
+              <div className="space-y-2.5 pt-1">
+                <div className="text-xs text-muted">
+                  已选 {photos.length} 张照片（点 ⭐ 可选作合集封面，每张可写一句小备注）
+                </div>
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+                  {photos.map((photo, idx) => {
+                    const isCover = (coverPhotoId || photos[0]?.id) === photo.id;
+                    return (
+                      <div
+                        key={photo.id}
+                        className={`flex gap-2.5 p-2 rounded-2xl border bg-paper/40 ${
+                          isCover ? 'border-accent bg-accent-soft/25' : 'border-borderWarm'
+                        }`}
+                      >
+                        <div className="relative w-20 h-20 rounded-xl overflow-hidden bg-paper shrink-0">
+                          <img
+                            src={photo.thumbUrl}
+                            alt={photo.originalFilename}
+                            className="w-full h-full object-cover"
+                          />
+                          {isCover && (
+                            <span className="absolute bottom-0 inset-x-0 bg-accent/90 text-white text-[9px] text-center py-0.5">
+                              合集封面
+                            </span>
                           )}
                         </div>
-                      )}
-                    </div>
-                  </div>
-                ))}
+                        <div className="flex-1 min-w-0 flex flex-col justify-between gap-1.5">
+                          <input
+                            type="text"
+                            value={captions[photo.id] || ''}
+                            onChange={(e) =>
+                              setCaptions((prev) => ({ ...prev, [photo.id]: e.target.value }))
+                            }
+                            placeholder="这张图的小细节（选填）"
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-white border border-borderWarm text-xs text-ink focus:outline-none focus:border-accent"
+                          />
+                          <div className="flex items-center justify-between text-[11px] text-muted">
+                            <span>{photo.hasOriginal ? '含原图' : formatBytes(photo.hdSize)}</span>
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => setCoverPhotoId(photo.id)}
+                                className={`p-1 rounded-md transition ${
+                                  isCover
+                                    ? 'text-accent bg-accent-soft'
+                                    : 'hover:bg-white text-muted hover:text-accent'
+                                }`}
+                                title="设为封面"
+                              >
+                                <Star className="w-3.5 h-3.5" />
+                              </button>
+                              {idx > 0 && (
+                                <button
+                                  type="button"
+                                  onClick={() => movePhoto(idx, -1)}
+                                  className="p-1 rounded-md hover:bg-white"
+                                  title="往前移"
+                                >
+                                  <ArrowLeft className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              {idx < photos.length - 1 && (
+                                <button
+                                  type="button"
+                                  onClick={() => movePhoto(idx, 1)}
+                                  className="p-1 rounded-md hover:bg-white"
+                                  title="往后移"
+                                >
+                                  <ArrowRight className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                onClick={() => removePhoto(photo)}
+                                className="p-1 rounded-md hover:bg-red-50 hover:text-red-600"
+                                title="移除"
+                              >
+                                <X className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          </div>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
               </div>
             )}
 
-            {/* Smart EXIF Date Suggestion */}
             {suggestedDate && suggestedDate !== entryDate && (
               <div className="flex items-center justify-between gap-2 bg-sage-soft border border-sage/25 text-sage px-3 py-2 rounded-xl text-xs">
-                <span>📷 检测到照片拍摄于 {suggestedDate}，要改成当天日期吗？</span>
+                <span>📷 检测到照片拍摄于 {suggestedDate}，要把合集日期改成那天吗？</span>
                 <div className="flex items-center gap-1.5 shrink-0">
                   <button
                     type="button"
@@ -381,38 +457,43 @@ export default function EntryComposerModal({
             )}
           </div>
 
-          {/* Diary Text Editor */}
-          <div className="bg-white rounded-2xl border border-borderWarm p-4 space-y-3">
-            <input
-              type="text"
-              value={title}
-              onChange={(e) => setTitle(e.target.value)}
-              placeholder="标题（选填，例如：宝宝今天第一次叫爸爸！）"
-              className="w-full text-base font-serif font-bold text-ink placeholder:text-muted/60 focus:outline-none border-b border-borderWarm/60 pb-2.5"
-            />
-            <textarea
-              value={content}
-              onChange={(e) => setContent(e.target.value)}
-              placeholder="记下此刻的心情、对话或小细节..."
-              rows={5}
-              className="w-full text-[15px] leading-relaxed text-ink placeholder:text-muted/60 focus:outline-none resize-y min-h-[120px]"
-            />
-          </div>
-
-          {/* Date, Mood, Weather, Location, Tags */}
+          {/* Date Range, Location, Mood, Weather, Tags */}
           <div className="bg-white rounded-2xl border border-borderWarm p-4 space-y-3.5 text-sm">
             <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
               <div>
-                <label className="flex items-center gap-1.5 text-xs text-muted mb-1.5">
-                  <Calendar className="w-3.5 h-3.5" />
-                  日记日期
-                </label>
-                <input
-                  type="date"
-                  value={entryDate}
-                  onChange={(e) => setEntryDate(e.target.value)}
-                  className="w-full px-3 py-2 rounded-xl border border-borderWarm bg-paper/50 focus:bg-white focus:outline-none focus:border-accent text-sm"
-                />
+                <div className="flex items-center justify-between mb-1.5">
+                  <label className="flex items-center gap-1.5 text-xs text-muted">
+                    <Calendar className="w-3.5 h-3.5" />
+                    {showEndDate ? '开始日期' : '记录日期'}
+                  </label>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowEndDate((v) => !v);
+                      if (showEndDate) setEndDate('');
+                    }}
+                    className="text-[11px] text-accent hover:underline"
+                  >
+                    {showEndDate ? '改为单天' : '+ 多日行程区间'}
+                  </button>
+                </div>
+                <div className={showEndDate ? 'grid grid-cols-2 gap-2' : ''}>
+                  <input
+                    type="date"
+                    value={entryDate}
+                    onChange={(e) => setEntryDate(e.target.value)}
+                    className="w-full px-3 py-2 rounded-xl border border-borderWarm bg-paper/50 focus:bg-white focus:outline-none focus:border-accent text-sm"
+                  />
+                  {showEndDate && (
+                    <input
+                      type="date"
+                      value={endDate}
+                      min={entryDate}
+                      onChange={(e) => setEndDate(e.target.value)}
+                      className="w-full px-3 py-2 rounded-xl border border-borderWarm bg-paper/50 focus:bg-white focus:outline-none focus:border-accent text-sm"
+                    />
+                  )}
+                </div>
                 {babyAgePreview && (
                   <p className="text-xs text-sage mt-1 font-medium">🍼 {babyAgePreview}</p>
                 )}
@@ -433,9 +514,8 @@ export default function EntryComposerModal({
               </div>
             </div>
 
-            {/* Mood */}
             <div>
-              <span className="block text-xs text-muted mb-1.5">心情</span>
+              <span className="block text-xs text-muted mb-1.5">氛围 / 心情</span>
               <div className="flex flex-wrap gap-1.5">
                 {MOOD_OPTIONS.map((m) => {
                   const active = mood === m.value;
@@ -457,7 +537,6 @@ export default function EntryComposerModal({
               </div>
             </div>
 
-            {/* Weather */}
             <div>
               <span className="block text-xs text-muted mb-1.5">天气</span>
               <div className="flex flex-wrap gap-1.5">
@@ -481,11 +560,10 @@ export default function EntryComposerModal({
               </div>
             </div>
 
-            {/* Tags */}
             <div>
               <label className="flex items-center gap-1.5 text-xs text-muted mb-1.5">
                 <Tag className="w-3.5 h-3.5" />
-                标签（回车添加，方便以后检索）
+                分类标签（回车添加，方便以后秒找合集）
               </label>
               <div className="flex flex-wrap items-center gap-1.5 mb-2">
                 {tags.map((t) => (
@@ -514,8 +592,8 @@ export default function EntryComposerModal({
                     }
                   }}
                   onBlur={addTagFromInput}
-                  placeholder="输入标签，如 辅食 / 里程碑"
-                  className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg bg-paper/60 text-xs focus:outline-none focus:bg-white border border-transparent focus:border-borderWarm"
+                  placeholder="如：亲子游 / 生日 / 里程碑 / 美食"
+                  className="flex-1 min-w-[160px] px-2.5 py-1 rounded-lg bg-paper/60 text-xs focus:outline-none focus:bg-white border border-transparent focus:border-borderWarm"
                 />
               </div>
               {existingTags.length > 0 && (
@@ -545,7 +623,7 @@ export default function EntryComposerModal({
                 className="w-4 h-4 rounded accent-accent"
               />
               <Pin className="w-3.5 h-3.5 text-accent" />
-              <span>置顶这篇重要日记（如百日、周岁、重要里程碑）</span>
+              <span>标为精选置顶合集（如周岁礼、毕业旅行等特别珍贵的回忆）</span>
             </label>
           </div>
         </div>

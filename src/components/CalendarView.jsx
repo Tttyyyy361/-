@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react';
 import { Calendar as CalendarIcon, ChevronLeft, ChevronRight, Plus, Sparkles } from 'lucide-react';
 import { api } from '../utils/api';
 import { formatChineseDate, getCurrentMonthStr, getTodayStr } from '../utils/date';
-import EntryCard from './EntryCard';
+import CollectionCard from './CollectionCard';
 
 const WEEK_HEADERS = ['日', '一', '二', '三', '四', '五', '六'];
 
@@ -12,10 +12,8 @@ export default function CalendarView({
   settings,
   focusDate,
   onCreateForDate,
-  onEditEntry,
-  onDeleteEntry,
+  onOpenCollection,
   onSelectTag,
-  onOpenLightbox,
   refreshKey,
 }) {
   const [month, setMonth] = useState(
@@ -76,7 +74,6 @@ export default function CalendarView({
     setMonth(next);
   }
 
-  // Build calendar grid cells
   const firstDayWeekday = new Date(yearNum, monthNum - 1, 1).getDay();
   const daysInMonth = new Date(yearNum, monthNum, 0).getDate();
   const cells = [];
@@ -93,22 +90,19 @@ export default function CalendarView({
     <div className="space-y-6">
       {/* On This Day Memories */}
       {onThisDay.length > 0 && (
-        <div className="bg-gradient-to-br from-sage-soft to-white rounded-3xl border border-sage/20 p-5">
-          <div className="flex items-center gap-2 text-sage font-semibold text-sm mb-3">
+        <div className="bg-gradient-to-br from-sage-soft to-white rounded-3xl border border-sage/20 p-5 space-y-3">
+          <div className="flex items-center gap-2 text-sage font-semibold text-sm">
             <Sparkles className="w-4 h-4" />
-            <span>那年今日 · 往年回忆</span>
+            <span>那年今日 · 往年合集回忆</span>
           </div>
-          <div className="space-y-3">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {onThisDay.map((e) => (
-              <EntryCard
+              <CollectionCard
                 key={e.id}
                 entry={e}
-                currentUser={currentUser}
                 settings={settings}
-                onEdit={onEditEntry}
-                onDelete={onDeleteEntry}
+                onOpen={onOpenCollection}
                 onSelectTag={onSelectTag}
-                onOpenLightbox={onOpenLightbox}
               />
             ))}
           </div>
@@ -122,7 +116,7 @@ export default function CalendarView({
             <h2 className="font-serif text-xl font-bold text-ink">
               {yearNum}年 {monthNum}月
             </h2>
-            <p className="text-xs text-muted mt-0.5">本月共记录 {monthEntryCount} 篇日记</p>
+            <p className="text-xs text-muted mt-0.5">本月共珍藏 {monthEntryCount} 个合集</p>
           </div>
           <div className="flex items-center gap-1.5">
             <button
@@ -151,7 +145,6 @@ export default function CalendarView({
           </div>
         </div>
 
-        {/* Week Headers */}
         <div className="grid grid-cols-7 gap-1.5 text-center text-xs text-muted mb-2">
           {WEEK_HEADERS.map((w) => (
             <div key={w} className="py-1 font-medium">
@@ -160,7 +153,6 @@ export default function CalendarView({
           ))}
         </div>
 
-        {/* Days Grid */}
         <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
           {cells.map((cell, idx) => {
             if (!cell) return <div key={`empty-${idx}`} />;
@@ -226,7 +218,7 @@ export default function CalendarView({
         </div>
       </div>
 
-      {/* Selected Day's Entries */}
+      {/* Selected Day's Collections */}
       <div className="space-y-4">
         <div className="flex items-center justify-between">
           <div className="flex items-center gap-2 text-sm font-semibold text-ink">
@@ -239,38 +231,35 @@ export default function CalendarView({
               className="inline-flex items-center gap-1 px-3 py-1.5 rounded-full bg-accent-soft hover:bg-accent text-accent hover:text-white text-xs font-medium transition"
             >
               <Plus className="w-3.5 h-3.5" />
-              <span>记录这一天</span>
+              <span>为这天建合集</span>
             </button>
           )}
         </div>
 
         {loadingDay ? (
-          <div className="text-center py-10 text-sm text-muted">加载当天记录...</div>
+          <div className="text-center py-10 text-sm text-muted">加载当天合集...</div>
         ) : dayEntries.length === 0 ? (
           <div className="bg-white rounded-3xl border border-dashed border-borderWarm p-8 text-center">
-            <p className="text-sm text-muted">这一天还没有留下记录</p>
+            <p className="text-sm text-muted">这一天还没有建立合集</p>
             {currentUser?.role !== 'viewer' && (
               <button
                 onClick={() => onCreateForDate(selectedDate)}
                 className="mt-3 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-white text-xs font-medium hover:bg-accent-hover transition"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>补记 {selectedDate}</span>
+                <span>补建 {selectedDate} 合集</span>
               </button>
             )}
           </div>
         ) : (
-          <div className="space-y-4">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
             {dayEntries.map((entry) => (
-              <EntryCard
+              <CollectionCard
                 key={entry.id}
                 entry={entry}
-                currentUser={currentUser}
                 settings={settings}
-                onEdit={onEditEntry}
-                onDelete={onDeleteEntry}
+                onOpen={onOpenCollection}
                 onSelectTag={onSelectTag}
-                onOpenLightbox={onOpenLightbox}
               />
             ))}
           </div>

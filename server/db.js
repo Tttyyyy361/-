@@ -83,6 +83,18 @@ db.exec(`
   CREATE INDEX IF NOT EXISTS idx_photos_created ON photos(created_at DESC);
 `);
 
+// Idempotent V2 migrations for Collection mode (safe on existing databases)
+function ensureColumn(table, column, definition) {
+  const cols = db.prepare(`PRAGMA table_info(${table})`).all().map((c) => c.name);
+  if (!cols.includes(column)) {
+    db.exec(`ALTER TABLE ${table} ADD COLUMN ${column} ${definition}`);
+  }
+}
+
+ensureColumn('entries', 'end_date', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('entries', 'cover_photo_id', 'TEXT');
+ensureColumn('photos', 'caption', "TEXT NOT NULL DEFAULT ''");
+
 const DEFAULT_SETTINGS = {
   site_name: '小家时光',
   baby_name: '小宝贝',

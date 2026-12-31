@@ -214,6 +214,7 @@ function formatPhotoResponse(p) {
     originalSize: p.original_size,
     takenAt: p.taken_at,
     cameraModel: p.camera_model,
+    caption: p.caption || '',
     sortOrder: p.sort_order,
     createdAt: p.created_at,
   };

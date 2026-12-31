@@ -27,6 +27,19 @@ export function formatChineseDate(ymd) {
   return `${base} · ${weekday}`;
 }
 
+export function formatDateRange(startYmd, endYmd) {
+  const s = parseYmd(startYmd);
+  if (!s) return startYmd || '';
+  const e = parseYmd(endYmd);
+  if (!e || endYmd <= startYmd) {
+    return `${s.getFullYear()}年${s.getMonth() + 1}月${s.getDate()}日`;
+  }
+  if (s.getFullYear() === e.getFullYear()) {
+    return `${s.getFullYear()}年${s.getMonth() + 1}月${s.getDate()}日 - ${e.getMonth() + 1}月${e.getDate()}日`;
+  }
+  return `${s.getFullYear()}.${s.getMonth() + 1}.${s.getDate()} - ${e.getFullYear()}.${e.getMonth() + 1}.${e.getDate()}`;
+}
+
 /**
  * Computes human-friendly baby age string at targetDate relative to babyBirthday.
  * Examples: "出生第 12 天", "8个月15天", "2岁3个月12天", "预产期倒计时 18 天"

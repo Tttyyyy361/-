@@ -64,7 +64,7 @@ export default function PhotoLightbox({ photos, index, onClose, onChangeIndex, o
               className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 text-xs text-white transition"
             >
               <ExternalLink className="w-3.5 h-3.5" />
-              <span>查看日记</span>
+              <span>打开所属合集</span>
             </button>
           )}
           <a
@@ -130,26 +130,33 @@ export default function PhotoLightbox({ photos, index, onClose, onChangeIndex, o
         )}
       </div>
 
-      {/* Bottom EXIF Metadata Bar */}
-      <div className="px-4 py-3 text-xs text-white/75 bg-gradient-to-t from-black/80 to-transparent flex flex-wrap items-center justify-center gap-x-5 gap-y-1.5 safe-bottom">
-        {photo.entryTitle && <span className="text-white font-medium">{photo.entryTitle}</span>}
-        {(photo.takenAt || photo.entryDate) && (
-          <span className="inline-flex items-center gap-1">
-            <Calendar className="w-3.5 h-3.5 text-white/60" />
-            {photo.takenAt ? `拍摄于 ${photo.takenAt}` : `日记日期 ${photo.entryDate}`}
-          </span>
+      {/* Bottom EXIF & Caption Bar */}
+      <div className="px-4 py-3 text-xs text-white/75 bg-gradient-to-t from-black/85 to-transparent space-y-1.5 safe-bottom">
+        {photo.caption && (
+          <p className="text-center text-sm text-white font-medium max-w-2xl mx-auto">
+            {photo.caption}
+          </p>
         )}
-        {photo.cameraModel && (
-          <span className="inline-flex items-center gap-1">
-            <Camera className="w-3.5 h-3.5 text-white/60" />
-            {photo.cameraModel}
-          </span>
-        )}
-        {photo.width > 0 && photo.height > 0 && (
-          <span>
-            {photo.width} × {photo.height}
-          </span>
-        )}
+        <div className="flex flex-wrap items-center justify-center gap-x-5 gap-y-1">
+          {photo.entryTitle && <span className="text-white/90 font-medium">{photo.entryTitle}</span>}
+          {(photo.takenAt || photo.entryDate) && (
+            <span className="inline-flex items-center gap-1">
+              <Calendar className="w-3.5 h-3.5 text-white/60" />
+              {photo.takenAt ? `拍摄于 ${photo.takenAt}` : `合集日期 ${photo.entryDate}`}
+            </span>
+          )}
+          {photo.cameraModel && (
+            <span className="inline-flex items-center gap-1">
+              <Camera className="w-3.5 h-3.5 text-white/60" />
+              {photo.cameraModel}
+            </span>
+          )}
+          {photo.width > 0 && photo.height > 0 && (
+            <span>
+              {photo.width} × {photo.height}
+            </span>
+          )}
+        </div>
       </div>
     </div>
   );

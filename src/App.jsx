@@ -1,8 +1,8 @@
 import React, { useCallback, useEffect, useMemo, useState } from 'react';
 import {
-  BookOpen,
   Calendar,
   Camera,
+  FolderHeart,
   Image as ImageIcon,
   Loader2,
   Plus,
@@ -15,7 +15,8 @@ import {
 import { api } from './utils/api';
 import { computeBabyAge, getTodayStr } from './utils/date';
 import AuthScreen from './components/AuthScreen';
-import EntryCard from './components/EntryCard';
+import CollectionCard from './components/CollectionCard';
+import CollectionDetailView from './components/CollectionDetailView';
 import EntryComposerModal from './components/EntryComposerModal';
 import PhotoLightbox from './components/PhotoLightbox';
 import CalendarView from './components/CalendarView';
@@ -32,25 +33,27 @@ export default function App() {
   const [notebooks, setNotebooks] = useState([]);
 
   // Navigation & filter state
-  const [activeTab, setActiveTab] = useState('timeline'); // timeline | calendar | gallery | settings
+  const [activeTab, setActiveTab] = useState('collections'); // collections | calendar | gallery | settings
   const [selectedNotebook, setSelectedNotebook] = useState('all'); // 'all' or notebook id
+  const [selectedYear, setSelectedYear] = useState(''); // '' = all years, or '2026'
+  const [availableYears, setAvailableYears] = useState([]);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
 
-  // Timeline data
+  // Collections list & active detail collection
   const [entries, setEntries] = useState([]);
   const [totalEntries, setTotalEntries] = useState(0);
   const [page, setPage] = useState(1);
   const [loadingEntries, setLoadingEntries] = useState(false);
   const [tags, setTags] = useState([]);
   const [refreshKey, setRefreshKey] = useState(0);
+  const [activeCollection, setActiveCollection] = useState(null);
 
   // Composer & Lightbox
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
   const [composerDate, setComposerDate] = useState('');
-  const [calendarFocusDate, setCalendarFocusDate] = useState('');
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
 
   // Toast feedback
@@ -65,7 +68,7 @@ export default function App() {
     return () => clearTimeout(t);
   }, [toast]);
 
-  // Initial boot: check system init status & existing session
+  // Initial boot
   useEffect(() => {
     let active = true;
     async function boot() {
@@ -81,9 +84,7 @@ export default function App() {
             setUser(me.user);
             setSettings(me.settings);
             setNotebooks(me.notebooks || []);
-          } catch (_) {
-            // Not logged in yet
-          }
+          } catch (_) {}
         }
       } finally {
         if (active) setBooting(false);
@@ -95,18 +96,15 @@ export default function App() {
     };
   }, []);
 
-  // Update browser document title
   useEffect(() => {
-    document.title = `${settings?.siteName || siteNamePreview} · 家庭图文日记`;
+    document.title = `${settings?.siteName || siteNamePreview} · 家庭时光合集`;
   }, [settings?.siteName, siteNamePreview]);
 
-  // Debounce search input
   useEffect(() => {
-    const t = setTimeout(() => setSearchQuery(searchInput.trim()), 260);
+    const t = setTimeout(() => setSearchQuery(searchInput.trim()), 240);
     return () => clearTimeout(t);
   }, [searchInput]);
 
-  // Load timeline entries & tags
   const fetchEntries = useCallback(
     async (pageNum = 1, append = false) => {
       if (!user) return;
@@ -114,13 +112,15 @@ export default function App() {
       try {
         const res = await api.getEntries({
           notebook_id: selectedNotebook,
+          year: selectedYear,
           q: searchQuery,
           tag: selectedTag,
           page: pageNum,
-          limit: 15,
+          limit: 24,
         });
         setEntries((prev) => (append ? [...prev, ...(res.entries || [])] : res.entries || []));
         setTotalEntries(res.total || 0);
+        setAvailableYears(res.years || []);
         setPage(pageNum);
       } catch (err) {
         showToast(err.message, 'error');
@@ -128,11 +128,11 @@ export default function App() {
         setLoadingEntries(false);
       }
     },
-    [user, selectedNotebook, searchQuery, selectedTag, showToast]
+    [user, selectedNotebook, selectedYear, searchQuery, selectedTag, showToast]
   );
 
   useEffect(() => {
-    if (!user || activeTab !== 'timeline') return;
+    if (!user || activeTab !== 'collections') return;
     fetchEntries(1, false);
   }, [user, activeTab, fetchEntries, refreshKey]);
 
@@ -151,6 +151,22 @@ export default function App() {
     } catch (_) {}
   }, []);
 
+  // Group collections cleanly by Year (preserving pinned collections nicely in a top section if any)
+  const { pinnedEntries, yearGroups } = useMemo(() => {
+    const pinned = [];
+    const byYear = new Map();
+    for (const item of entries) {
+      if (item.isPinned && !selectedYear && !searchQuery && !selectedTag) {
+        pinned.push(item);
+        continue;
+      }
+      const yr = (item.entryDate || '').slice(0, 4) || '未归档';
+      if (!byYear.has(yr)) byYear.set(yr, []);
+      byYear.get(yr).push(item);
+    }
+    return { pinnedEntries: pinned, yearGroups: [...byYear.entries()] };
+  }, [entries, selectedYear, searchQuery, selectedTag]);
+
   function handleAuthSuccess(res) {
     setInitialized(true);
     setUser(res.user);
@@ -165,8 +181,9 @@ export default function App() {
     } catch (_) {}
     setUser(null);
     setEntries([]);
+    setActiveCollection(null);
     setSelectedNotebook('all');
-    setActiveTab('timeline');
+    setActiveTab('collections');
   }
 
   function openNewComposer(dateStr = '') {
@@ -181,24 +198,58 @@ export default function App() {
     setComposerOpen(true);
   }
 
-  async function handleDeleteEntry(entry) {
-    if (!window.confirm('确定删除这篇日记及其照片吗？删除后无法恢复。')) return;
+  async function openCollectionById(entryId) {
     try {
-      await api.deleteEntry(entry.id);
-      setRefreshKey((k) => k + 1);
-      refreshNotebooks();
-      showToast('日记已删除');
+      const res = await api.getEntry(entryId);
+      setActiveCollection(res.entry);
+      setActiveTab('collections');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       showToast(err.message, 'error');
     }
   }
 
-  function handleEntrySaved(_saved, isEdit) {
+  function handleOpenCollection(entry) {
+    setActiveCollection(entry);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleCollectionUpdated(updatedEntry) {
+    setActiveCollection(updatedEntry);
+    setEntries((prev) => prev.map((e) => (e.id === updatedEntry.id ? updatedEntry : e)));
+    setRefreshKey((k) => k + 1);
+    refreshNotebooks();
+  }
+
+  async function handleDeleteEntry(entry) {
+    if (!window.confirm(`确定删除合集「${entry.title || entry.entryDate}」及里面的全部照片吗？不可恢复。`)) {
+      return;
+    }
+    try {
+      await api.deleteEntry(entry.id);
+      if (activeCollection?.id === entry.id) {
+        setActiveCollection(null);
+      }
+      setRefreshKey((k) => k + 1);
+      refreshNotebooks();
+      showToast('合集已删除');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
+  }
+
+  function handleEntrySaved(savedEntry, isEdit) {
     setComposerOpen(false);
     setEditingEntry(null);
     setRefreshKey((k) => k + 1);
     refreshNotebooks();
-    showToast(isEdit ? '日记已更新' : '新日记已保存 ✨');
+    if (savedEntry) {
+      // Immediately open the newly created or updated collection so user sees their album right away!
+      setActiveCollection(savedEntry);
+      setActiveTab('collections');
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    }
+    showToast(isEdit ? '合集已保存' : '新合集创建成功 ✨');
   }
 
   const babyTodayAge = useMemo(() => {
@@ -249,7 +300,7 @@ export default function App() {
               {babyTodayAge ? (
                 <p className="text-xs text-sage font-medium truncate">🍼 {babyTodayAge}</p>
               ) : (
-                <p className="text-xs text-muted truncate">家庭私人高清图文日记</p>
+                <p className="text-xs text-muted truncate">家庭私人高清时光合集</p>
               )}
             </div>
           </div>
@@ -260,17 +311,17 @@ export default function App() {
               onClick={() => openNewComposer()}
               className="w-full py-3 rounded-2xl bg-accent hover:bg-accent-hover text-white font-medium text-sm shadow-md shadow-accent/20 flex items-center justify-center gap-2 transition"
             >
-              <Camera className="w-4 h-4" />
-              <span>拍照 / 记一笔</span>
+              <Plus className="w-4 h-4" />
+              <span>新建照片合集</span>
             </button>
           )}
 
           {/* Main Navigation */}
           <nav className="space-y-1">
             {[
-              { id: 'timeline', label: '时光时间线', icon: BookOpen },
-              { id: 'calendar', label: '日历回看', icon: Calendar },
-              { id: 'gallery', label: '高清照片墙', icon: ImageIcon },
+              { id: 'collections', label: '时光合集馆', icon: FolderHeart },
+              { id: 'calendar', label: '日历索引', icon: Calendar },
+              { id: 'gallery', label: '全部照片墙', icon: ImageIcon },
               { id: 'settings', label: '家人与设置', icon: Settings },
             ].map((item) => {
               const Icon = item.icon;
@@ -278,7 +329,10 @@ export default function App() {
               return (
                 <button
                   key={item.id}
-                  onClick={() => setActiveTab(item.id)}
+                  onClick={() => {
+                    setActiveTab(item.id);
+                    if (item.id === 'collections') setActiveCollection(null);
+                  }}
                   className={`w-full flex items-center gap-3 px-3.5 py-2.5 rounded-xl text-sm font-medium transition ${
                     active
                       ? 'bg-accent-soft text-accent'
@@ -292,15 +346,16 @@ export default function App() {
             })}
           </nav>
 
-          {/* Notebooks */}
+          {/* Notebooks / Spaces */}
           <div className="space-y-1.5 pt-2 border-t border-borderWarm/70">
             <div className="px-3 text-[11px] font-semibold text-muted uppercase tracking-wider">
-              笔记本
+              分类空间
             </div>
             <button
               onClick={() => {
                 setSelectedNotebook('all');
-                if (activeTab === 'settings') setActiveTab('timeline');
+                setActiveCollection(null);
+                if (activeTab === 'settings') setActiveTab('collections');
               }}
               className={`w-full flex items-center justify-between px-3.5 py-2 rounded-xl text-sm transition ${
                 selectedNotebook === 'all'
@@ -308,7 +363,7 @@ export default function App() {
                   : 'text-muted hover:bg-paper/60 hover:text-ink'
               }`}
             >
-              <span>✨ 全部日记</span>
+              <span>✨ 全部合集</span>
               <span className="text-xs text-muted">
                 {notebooks.reduce((s, n) => s + (n.entryCount || 0), 0)}
               </span>
@@ -320,7 +375,8 @@ export default function App() {
                   key={nb.id}
                   onClick={() => {
                     setSelectedNotebook(nb.id);
-                    if (activeTab === 'settings') setActiveTab('timeline');
+                    setActiveCollection(null);
+                    if (activeTab === 'settings') setActiveTab('collections');
                   }}
                   className={`w-full flex items-center justify-between gap-2 px-3.5 py-2 rounded-xl text-sm transition ${
                     active
@@ -337,11 +393,11 @@ export default function App() {
             })}
           </div>
 
-          {/* Popular Tags */}
+          {/* Tags */}
           {tags.length > 0 && (
             <div className="space-y-2 pt-2 border-t border-borderWarm/70">
               <div className="px-3 text-[11px] font-semibold text-muted uppercase tracking-wider">
-                常用标签
+                合集标签
               </div>
               <div className="flex flex-wrap gap-1.5 px-2">
                 {tags.slice(0, 14).map((t) => {
@@ -351,7 +407,8 @@ export default function App() {
                       key={t.name}
                       onClick={() => {
                         setSelectedTag(active ? '' : t.name);
-                        setActiveTab('timeline');
+                        setActiveCollection(null);
+                        setActiveTab('collections');
                       }}
                       className={`px-2.5 py-1 rounded-full text-xs transition ${
                         active
@@ -370,7 +427,10 @@ export default function App() {
 
         {/* User Footer */}
         <button
-          onClick={() => setActiveTab('settings')}
+          onClick={() => {
+            setActiveCollection(null);
+            setActiveTab('settings');
+          }}
           className="mt-4 pt-4 border-t border-borderWarm/70 flex items-center gap-3 text-left hover:opacity-80 transition"
         >
           <div
@@ -393,9 +453,15 @@ export default function App() {
       </aside>
 
       {/* Mobile Top Header */}
-      <header className="lg:hidden sticky top-0 z-30 bg-paper/90 backdrop-blur-md border-b border-borderWarm/80 px-4 py-3 safe-top">
+      <header className="lg:hidden sticky top-0 z-30 bg-paper/92 backdrop-blur-md border-b border-borderWarm/80 px-4 py-3 safe-top">
         <div className="flex items-center justify-between gap-2">
-          <div className="min-w-0">
+          <div
+            className="min-w-0 cursor-pointer"
+            onClick={() => {
+              setActiveCollection(null);
+              setActiveTab('collections');
+            }}
+          >
             <div className="flex items-center gap-2">
               <h1 className="font-serif text-lg font-bold text-ink truncate">
                 {settings?.siteName || '小家时光'}
@@ -408,7 +474,7 @@ export default function App() {
             </div>
           </div>
 
-          {activeTab !== 'settings' && (
+          {activeTab !== 'settings' && !activeCollection && (
             <select
               value={selectedNotebook}
               onChange={(e) =>
@@ -416,7 +482,7 @@ export default function App() {
               }
               className="text-xs font-medium bg-white border border-borderWarm rounded-full px-3 py-1.5 text-ink max-w-[140px] focus:outline-none focus:border-accent"
             >
-              <option value="all">✨ 全部笔记本</option>
+              <option value="all">✨ 全部合集</option>
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
                   {nb.icon} {nb.name}
@@ -429,162 +495,243 @@ export default function App() {
 
       {/* Main Content Area */}
       <main className="flex-1 lg:pl-72 pb-24 lg:pb-12">
-        <div className="max-w-3xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
-          {/* Timeline View */}
-          {activeTab === 'timeline' && (
-            <div className="space-y-5">
-              {/* Search Bar + Active Filters */}
-              <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
-                <div className="relative flex-1">
-                  <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="搜索日记内容、标题、地点或标签..."
-                    className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-white border border-borderWarm text-sm focus:outline-none focus:border-accent shadow-[0_1px_4px_rgba(0,0,0,0.02)]"
-                  />
-                  {searchInput && (
-                    <button
-                      onClick={() => setSearchInput('')}
-                      className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
-                    >
-                      <X className="w-4 h-4" />
-                    </button>
-                  )}
-                </div>
-              </div>
-
-              {(currentNotebookObj || selectedTag) && (
-                <div className="flex flex-wrap items-center gap-2 text-xs">
-                  {currentNotebookObj && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-white border border-borderWarm text-ink">
-                      {currentNotebookObj.icon} {currentNotebookObj.name}
-                      <button
-                        onClick={() => setSelectedNotebook('all')}
-                        className="text-muted hover:text-ink"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </span>
-                  )}
-                  {selectedTag && (
-                    <span className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full bg-accent-soft text-accent font-medium">
-                      <Tag className="w-3 h-3" />#{selectedTag}
-                      <button onClick={() => setSelectedTag('')} className="hover:text-ink">
-                        <X className="w-3.5 h-3.5" />
-                      </button>
-                    </span>
-                  )}
-                </div>
-              )}
-
-              {/* Entries List */}
-              {loadingEntries && entries.length === 0 ? (
-                <div className="py-16 flex flex-col items-center gap-2 text-muted text-sm">
-                  <Loader2 className="w-6 h-6 animate-spin text-accent" />
-                  <span>正在翻开日记本...</span>
-                </div>
-              ) : entries.length === 0 ? (
-                <div className="bg-white rounded-3xl border border-dashed border-borderWarm p-10 sm:p-14 text-center space-y-3">
-                  <div className="w-16 h-16 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mx-auto">
-                    <Sparkles className="w-8 h-8" />
-                  </div>
-                  <h2 className="font-serif text-xl font-bold text-ink">
-                    {searchQuery || selectedTag
-                      ? '没有找到匹配的日记'
-                      : '欢迎来到你们的小家时光'}
-                  </h2>
-                  <p className="text-sm text-muted max-w-sm mx-auto leading-relaxed">
-                    {searchQuery || selectedTag
-                      ? '换个关键词试试，或者清除筛选条件'
-                      : '拍一张今天的照片，写下几句随笔，珍藏家人和宝宝成长的每一个可爱瞬间。'}
-                  </p>
-                  {canWrite && !searchQuery && !selectedTag && (
-                    <div className="pt-2">
-                      <button
-                        onClick={() => openNewComposer()}
-                        className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-medium shadow-md shadow-accent/20 transition"
-                      >
-                        <Camera className="w-4 h-4" />
-                        <span>拍下第一张照片记日记</span>
-                      </button>
-                    </div>
-                  )}
-                </div>
-              ) : (
-                <div className="space-y-4">
-                  {entries.map((entry) => (
-                    <EntryCard
-                      key={entry.id}
-                      entry={entry}
-                      currentUser={user}
-                      settings={settings}
-                      onEdit={openEditComposer}
-                      onDelete={handleDeleteEntry}
-                      onSelectTag={(t) => setSelectedTag(t)}
-                      onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
-                    />
-                  ))}
-
-                  {entries.length < totalEntries && (
-                    <div className="text-center pt-2">
-                      <button
-                        onClick={() => fetchEntries(page + 1, true)}
-                        disabled={loadingEntries}
-                        className="px-6 py-2.5 rounded-full bg-white border border-borderWarm hover:border-accent text-sm text-ink transition"
-                      >
-                        {loadingEntries
-                          ? '加载中...'
-                          : `加载更早日记（还有 ${totalEntries - entries.length} 篇）`}
-                      </button>
-                    </div>
-                  )}
-                </div>
-              )}
-            </div>
-          )}
-
-          {/* Calendar View */}
-          {activeTab === 'calendar' && (
-            <CalendarView
-              notebookId={selectedNotebook}
+        <div className="max-w-5xl mx-auto px-4 sm:px-6 py-5 sm:py-8">
+          {/* Active Collection Detail View */}
+          {activeCollection ? (
+            <CollectionDetailView
+              entry={activeCollection}
               currentUser={user}
               settings={settings}
-              focusDate={calendarFocusDate}
-              onCreateForDate={(ymd) => openNewComposer(ymd)}
-              onEditEntry={openEditComposer}
-              onDeleteEntry={handleDeleteEntry}
+              onBack={() => setActiveCollection(null)}
+              onUpdated={handleCollectionUpdated}
+              onEdit={openEditComposer}
+              onDelete={handleDeleteEntry}
               onSelectTag={(t) => {
                 setSelectedTag(t);
-                setActiveTab('timeline');
+                setActiveCollection(null);
+                setActiveTab('collections');
               }}
               onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
-              refreshKey={refreshKey}
-            />
-          )}
-
-          {/* Photo Gallery View */}
-          {activeTab === 'gallery' && (
-            <GalleryView
-              notebookId={selectedNotebook}
-              onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
-              refreshKey={refreshKey}
-            />
-          )}
-
-          {/* Settings & Family Admin View */}
-          {activeTab === 'settings' && (
-            <SettingsView
-              currentUser={user}
-              settings={settings}
-              notebooks={notebooks}
-              onUserUpdated={(u) => setUser(u)}
-              onSettingsUpdated={(s) => setSettings(s)}
-              onNotebooksUpdated={(nbs) => setNotebooks(nbs)}
-              onLogout={handleLogout}
               onToast={showToast}
             />
+          ) : (
+            <>
+              {/* Collections Cover Wall (Home) */}
+              {activeTab === 'collections' && (
+                <div className="space-y-6">
+                  {/* Search & Year Filter Bar */}
+                  <div className="space-y-3">
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
+                      <div className="relative flex-1">
+                        <Search className="w-4 h-4 text-muted absolute left-3.5 top-1/2 -translate-y-1/2" />
+                        <input
+                          type="search"
+                          value={searchInput}
+                          onChange={(e) => setSearchInput(e.target.value)}
+                          placeholder="搜索合集名称、细节内容、照片备注、地点或标签..."
+                          className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-white border border-borderWarm text-sm focus:outline-none focus:border-accent shadow-[0_1px_4px_rgba(0,0,0,0.02)]"
+                        />
+                        {searchInput && (
+                          <button
+                            onClick={() => setSearchInput('')}
+                            className="absolute right-3 top-1/2 -translate-y-1/2 text-muted hover:text-ink"
+                          >
+                            <X className="w-4 h-4" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    {/* Year Pills & Active Filter Chips */}
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      {availableYears.length > 0 && (
+                        <>
+                          <button
+                            onClick={() => setSelectedYear('')}
+                            className={`px-3 py-1.5 rounded-full font-medium transition ${
+                              !selectedYear
+                                ? 'bg-ink text-white'
+                                : 'bg-white border border-borderWarm text-muted hover:text-ink'
+                            }`}
+                          >
+                            全部年份
+                          </button>
+                          {availableYears.map((yr) => (
+                            <button
+                              key={yr}
+                              onClick={() => setSelectedYear(selectedYear === yr ? '' : yr)}
+                              className={`px-3 py-1.5 rounded-full font-medium transition ${
+                                selectedYear === yr
+                                  ? 'bg-ink text-white'
+                                  : 'bg-white border border-borderWarm text-muted hover:text-ink'
+                              }`}
+                            >
+                              {yr} 年
+                            </button>
+                          ))}
+                        </>
+                      )}
+
+                      {currentNotebookObj && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-borderWarm text-ink">
+                          {currentNotebookObj.icon} {currentNotebookObj.name}
+                          <button
+                            onClick={() => setSelectedNotebook('all')}
+                            className="text-muted hover:text-ink"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      )}
+                      {selectedTag && (
+                        <span className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-accent-soft text-accent font-medium">
+                          <Tag className="w-3 h-3" />#{selectedTag}
+                          <button onClick={() => setSelectedTag('')} className="hover:text-ink">
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        </span>
+                      )}
+                    </div>
+                  </div>
+
+                  {/* Collection Cards Grid Grouped by Year */}
+                  {loadingEntries && entries.length === 0 ? (
+                    <div className="py-16 flex flex-col items-center gap-2 text-muted text-sm">
+                      <Loader2 className="w-6 h-6 animate-spin text-accent" />
+                      <span>正在打开时光合集馆...</span>
+                    </div>
+                  ) : entries.length === 0 ? (
+                    <div className="bg-white rounded-3xl border border-dashed border-borderWarm p-10 sm:p-14 text-center space-y-3">
+                      <div className="w-16 h-16 rounded-2xl bg-accent-soft text-accent flex items-center justify-center mx-auto">
+                        <Sparkles className="w-8 h-8" />
+                      </div>
+                      <h2 className="font-serif text-xl font-bold text-ink">
+                        {searchQuery || selectedTag || selectedYear
+                          ? '没有找到匹配的合集'
+                          : '创建你们的第一个回忆合集'}
+                      </h2>
+                      <p className="text-sm text-muted max-w-md mx-auto leading-relaxed">
+                        {searchQuery || selectedTag || selectedYear
+                          ? '换个关键词试试，或者清除筛选条件'
+                          : '每次带娃出门、家庭聚餐、成长里程碑，随手拍完直接建一个合集——记下日期与细节，以后随时一秒翻出来回味。'}
+                      </p>
+                      {canWrite && !searchQuery && !selectedTag && !selectedYear && (
+                        <div className="pt-2">
+                          <button
+                            onClick={() => openNewComposer()}
+                            className="inline-flex items-center gap-2 px-6 py-3 rounded-full bg-accent hover:bg-accent-hover text-white text-sm font-medium shadow-md shadow-accent/20 transition"
+                          >
+                            <Camera className="w-4 h-4" />
+                            <span>拍照创建第一个合集</span>
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  ) : (
+                    <div className="space-y-8">
+                      {/* Pinned Featured Collections */}
+                      {pinnedEntries.length > 0 && (
+                        <section className="space-y-3">
+                          <div className="flex items-baseline justify-between px-1">
+                            <h2 className="font-serif text-lg font-bold text-ink flex items-center gap-2">
+                              <span>⭐ 精选珍藏合集</span>
+                            </h2>
+                            <span className="text-xs text-muted">{pinnedEntries.length} 个合集</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                            {pinnedEntries.map((entry) => (
+                              <CollectionCard
+                                key={entry.id}
+                                entry={entry}
+                                settings={settings}
+                                onOpen={handleOpenCollection}
+                                onSelectTag={(t) => setSelectedTag(t)}
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      )}
+
+                      {/* Year-Grouped Collection Shelf */}
+                      {yearGroups.map(([year, groupItems]) => (
+                        <section key={year} className="space-y-3">
+                          <div className="flex items-baseline justify-between px-1 border-b border-borderWarm/70 pb-2">
+                            <h2 className="font-serif text-xl font-bold text-ink">
+                              {year === '未归档' ? year : `${year} 年`}
+                            </h2>
+                            <span className="text-xs text-muted">{groupItems.length} 个合集</span>
+                          </div>
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-4 sm:gap-5">
+                            {groupItems.map((entry) => (
+                              <CollectionCard
+                                key={entry.id}
+                                entry={entry}
+                                settings={settings}
+                                onOpen={handleOpenCollection}
+                                onSelectTag={(t) => setSelectedTag(t)}
+                              />
+                            ))}
+                          </div>
+                        </section>
+                      ))}
+
+                      {entries.length < totalEntries && (
+                        <div className="text-center pt-2">
+                          <button
+                            onClick={() => fetchEntries(page + 1, true)}
+                            disabled={loadingEntries}
+                            className="px-6 py-2.5 rounded-full bg-white border border-borderWarm hover:border-accent text-sm text-ink transition"
+                          >
+                            {loadingEntries
+                              ? '加载中...'
+                              : `加载更多合集（还有 ${totalEntries - entries.length} 个）`}
+                          </button>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Calendar Index View */}
+              {activeTab === 'calendar' && (
+                <CalendarView
+                  notebookId={selectedNotebook}
+                  currentUser={user}
+                  settings={settings}
+                  onCreateForDate={(ymd) => openNewComposer(ymd)}
+                  onOpenCollection={handleOpenCollection}
+                  onSelectTag={(t) => {
+                    setSelectedTag(t);
+                    setActiveTab('collections');
+                  }}
+                  refreshKey={refreshKey}
+                />
+              )}
+
+              {/* All Photos Wall View */}
+              {activeTab === 'gallery' && (
+                <GalleryView
+                  notebookId={selectedNotebook}
+                  onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
+                  refreshKey={refreshKey}
+                />
+              )}
+
+              {/* Settings & Family Admin View */}
+              {activeTab === 'settings' && (
+                <SettingsView
+                  currentUser={user}
+                  settings={settings}
+                  notebooks={notebooks}
+                  onUserUpdated={(u) => setUser(u)}
+                  onSettingsUpdated={(s) => setSettings(s)}
+                  onNotebooksUpdated={(nbs) => setNotebooks(nbs)}
+                  onLogout={handleLogout}
+                  onToast={showToast}
+                />
+              )}
+            </>
           )}
         </div>
       </main>
@@ -593,17 +740,23 @@ export default function App() {
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-borderWarm px-2 pt-1.5 safe-bottom">
         <div className="max-w-md mx-auto grid grid-cols-5 items-center">
           <button
-            onClick={() => setActiveTab('timeline')}
+            onClick={() => {
+              setActiveCollection(null);
+              setActiveTab('collections');
+            }}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
-              activeTab === 'timeline' ? 'text-accent font-medium' : 'text-muted'
+              activeTab === 'collections' ? 'text-accent font-medium' : 'text-muted'
             }`}
           >
-            <BookOpen className="w-5 h-5" />
-            <span>日记</span>
+            <FolderHeart className="w-5 h-5" />
+            <span>合集</span>
           </button>
 
           <button
-            onClick={() => setActiveTab('calendar')}
+            onClick={() => {
+              setActiveCollection(null);
+              setActiveTab('calendar');
+            }}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'calendar' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -617,7 +770,7 @@ export default function App() {
               <button
                 onClick={() => openNewComposer()}
                 className="-mt-6 w-14 h-14 rounded-full bg-gradient-to-br from-[#E67E53] to-[#C95933] text-white shadow-lg shadow-accent/35 flex items-center justify-center active:scale-95 transition"
-                aria-label="记一笔"
+                aria-label="新建合集"
               >
                 <Plus className="w-7 h-7" />
               </button>
@@ -627,7 +780,10 @@ export default function App() {
           </div>
 
           <button
-            onClick={() => setActiveTab('gallery')}
+            onClick={() => {
+              setActiveCollection(null);
+              setActiveTab('gallery');
+            }}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'gallery' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -637,7 +793,10 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => setActiveTab('settings')}
+            onClick={() => {
+              setActiveCollection(null);
+              setActiveTab('settings');
+            }}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'settings' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -677,14 +836,8 @@ export default function App() {
           onOpenEntry={
             activeTab === 'gallery'
               ? (entryId) => {
-                  const target = lightboxState.photos.find((p) => p.entryId === entryId);
                   setLightboxState(null);
-                  if (target?.entryDate) {
-                    setCalendarFocusDate(target.entryDate);
-                    setActiveTab('calendar');
-                  } else {
-                    setActiveTab('timeline');
-                  }
+                  openCollectionById(entryId);
                 }
               : undefined
           }
@@ -693,7 +846,7 @@ export default function App() {
 
       {/* Toast Notification */}
       {toast && (
-        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-medium bg-ink text-white flex items-center gap-2 animate-fade-in">
+        <div className="fixed top-5 left-1/2 -translate-x-1/2 z-50 px-4 py-2.5 rounded-full shadow-lg text-xs sm:text-sm font-medium bg-ink text-white flex items-center gap-2">
           <span
             className={`w-2 h-2 rounded-full ${
               toast.type === 'error' ? 'bg-red-400' : 'bg-emerald-400'
