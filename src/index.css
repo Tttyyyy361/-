@@ -1,0 +1,37 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+@layer base {
+  html,
+  body {
+    background-color: #faf8f5;
+    color: #2c2623;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  /* Respect iPhone safe area insets for standalone PWA */
+  .safe-bottom {
+    padding-bottom: max(0.5rem, env(safe-area-inset-bottom));
+  }
+
+  .safe-top {
+    padding-top: env(safe-area-inset-top);
+  }
+}
+
+/* Smooth subtle scrollbars */
+::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+::-webkit-scrollbar-track {
+  background: transparent;
+}
+::-webkit-scrollbar-thumb {
+  background: #dcd4ca;
+  border-radius: 999px;
+}
+::-webkit-scrollbar-thumb:hover {
+  background: #c5b9ac;
+}

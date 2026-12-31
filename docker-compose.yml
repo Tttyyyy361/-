@@ -1,0 +1,13 @@
+services:
+  xiaojia-diary:
+    build: .
+    container_name: xiaojia-diary
+    restart: unless-stopped
+    ports:
+      - "80:3000"
+    volumes:
+      - ./data:/app/data
+    environment:
+      - NODE_ENV=production
+      - PORT=3000
+      - DATA_DIR=/app/data
