@@ -1,16 +1,25 @@
 import React from 'react';
-import { Calendar, Camera, MapPin, Pin } from 'lucide-react';
+import { Calendar, Camera, Lock, MapPin, Pin, Users } from 'lucide-react';
 import { computeBabyAge, formatDateRange, MOOD_OPTIONS } from '../utils/date';
 
 const MOOD_EMOJI = Object.fromEntries(MOOD_OPTIONS.map((m) => [m.value, m.emoji]));
 
-export default function CollectionCard({ entry, settings, onOpen, onSelectTag }) {
+export default function CollectionCard({
+  entry,
+  currentUser,
+  settings,
+  showAuthorBadge = false,
+  onOpen,
+  onSelectTag,
+  onToggleShare,
+}) {
   const coverPhoto =
     entry.coverPhoto ||
     (entry.photos && entry.photos.find((p) => p.id === entry.coverPhotoId)) ||
     (entry.photos && entry.photos[0]) ||
     null;
 
+  const isOwner = currentUser && currentUser.id === entry.authorId;
   const photoCount = entry.photoCount ?? (entry.photos ? entry.photos.length : 0);
   const babyAgeLabel =
     entry.isBabyBook && settings?.babyBirthday
@@ -48,10 +57,22 @@ export default function CollectionCard({ entry, settings, onOpen, onSelectTag })
         {/* Top Badges */}
         <div className="absolute top-3 left-3 right-3 flex items-center justify-between gap-2">
           <div className="flex items-center gap-1.5 min-w-0">
-            <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm text-white text-[11px] font-medium truncate">
-              <span>{entry.notebookIcon}</span>
-              <span className="truncate">{entry.notebookName}</span>
-            </span>
+            {showAuthorBadge ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sage/90 backdrop-blur-sm text-white text-[11px] font-medium truncate shadow-sm">
+                <Users className="w-3 h-3 shrink-0" />
+                <span className="truncate">{entry.authorName} 共享</span>
+              </span>
+            ) : entry.isShared ? (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-sage/90 backdrop-blur-sm text-white text-[11px] font-medium shrink-0 shadow-sm">
+                <Users className="w-3 h-3" />
+                <span>已共享</span>
+              </span>
+            ) : (
+              <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/45 backdrop-blur-sm text-white text-[11px] font-medium truncate">
+                <span>{entry.notebookIcon}</span>
+                <span className="truncate">{entry.notebookName}</span>
+              </span>
+            )}
             {entry.isPinned && (
               <span className="inline-flex items-center gap-0.5 px-2 py-1 rounded-full bg-accent text-white text-[11px] font-medium shrink-0">
                 <Pin className="w-3 h-3" />
@@ -126,7 +147,7 @@ export default function CollectionCard({ entry, settings, onOpen, onSelectTag })
           )}
         </div>
 
-        {/* Footer: Tags & Author */}
+        {/* Footer: Tags + Quick 1-tap Share Button for Owner */}
         <div className="pt-2.5 border-t border-borderWarm/60 flex items-center justify-between gap-2">
           <div className="flex flex-wrap items-center gap-1 min-w-0">
             {entry.tags?.slice(0, 3).map((tag) => (
@@ -144,15 +165,33 @@ export default function CollectionCard({ entry, settings, onOpen, onSelectTag })
             ))}
           </div>
 
-          <div className="flex items-center gap-1.5 shrink-0 text-xs text-muted">
-            <span
-              className="w-5 h-5 rounded-full text-white text-[10px] font-semibold flex items-center justify-center"
-              style={{ backgroundColor: entry.authorColor || '#D96B43' }}
+          {isOwner && onToggleShare && (
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                onToggleShare(entry);
+              }}
+              className={`inline-flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition shrink-0 ${
+                entry.isShared
+                  ? 'bg-sage-soft text-sage border border-sage/30 hover:bg-sage hover:text-white'
+                  : 'bg-paper text-muted border border-borderWarm hover:border-sage hover:text-sage'
+              }`}
+              title={entry.isShared ? '点击收回私密' : '点击共享给家人'}
             >
-              {(entry.authorName || '家').slice(0, 1)}
-            </span>
-            <span>{entry.authorName}</span>
-          </div>
+              {entry.isShared ? (
+                <>
+                  <Users className="w-3 h-3" />
+                  <span>已共享</span>
+                </>
+              ) : (
+                <>
+                  <Lock className="w-3 h-3" />
+                  <span>去共享</span>
+                </>
+              )}
+            </button>
+          )}
         </div>
       </div>
     </article>

@@ -100,6 +100,7 @@ export default function CalendarView({
               <CollectionCard
                 key={e.id}
                 entry={e}
+                currentUser={currentUser}
                 settings={settings}
                 onOpen={onOpenCollection}
                 onSelectTag={onSelectTag}
@@ -257,6 +258,7 @@ export default function CalendarView({
               <CollectionCard
                 key={entry.id}
                 entry={entry}
+                currentUser={currentUser}
                 settings={settings}
                 onOpen={onOpenCollection}
                 onSelectTag={onSelectTag}

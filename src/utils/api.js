@@ -61,6 +61,8 @@ export const api = {
     request(`/api/entries/${id}/photos`, { method: 'POST', body: { photoIds } }),
   setEntryCover: (id, photoId) =>
     request(`/api/entries/${id}/cover`, { method: 'PATCH', body: { photoId } }),
+  setEntryShare: (id, isShared) =>
+    request(`/api/entries/${id}/share`, { method: 'PATCH', body: { isShared } }),
   updatePhotoCaption: (photoId, caption) =>
     request(`/api/photos/${photoId}/caption`, { method: 'PATCH', body: { caption } }),
 

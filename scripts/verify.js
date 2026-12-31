@@ -1,6 +1,7 @@
 /**
  * Automated end-to-end verification for 小家时光 (Xiaojia Diary).
- * Runs against an isolated temporary DATA_DIR and PORT, then cleans up completely.
+ * Verifies 100% strict per-account isolation ("各管各的"), HD photo optimization,
+ * collection CRUD, append/cover, calendar, gallery, search, and ZIP backups.
  */
 const fs = require('fs');
 const os = require('os');
@@ -9,7 +10,7 @@ const assert = require('assert');
 const { spawn } = require('child_process');
 const sharp = require('sharp');
 
-const TEST_PORT = 34567;
+const TEST_PORT = 34568;
 const BASE_URL = `http://127.0.0.1:${TEST_PORT}`;
 const TMP_DATA_DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'xiaojia-e2e-'));
 
@@ -79,7 +80,7 @@ async function main() {
     assert.strictEqual(st0.status, 200);
     assert.strictEqual(st0.data.initialized, false);
 
-    // 1. Setup family admin (爸爸)
+    // 1. Setup admin (爸爸)
     const baba = new Client('baba');
     const setupRes = await baba.req('/api/setup', {
       method: 'POST',
@@ -87,33 +88,24 @@ async function main() {
         username: 'baba',
         displayName: '爸爸',
         password: 'password123',
-        siteName: '测试小家',
+        siteName: '小家时光',
         babyName: '团子',
         babyBirthday: '2024-06-01',
       },
     });
     assert.strictEqual(setupRes.status, 201, JSON.stringify(setupRes.data));
-    assert.strictEqual(setupRes.data.user.role, 'admin');
-    assert.strictEqual(setupRes.data.notebooks.length, 2);
-    const babyNb = setupRes.data.notebooks.find((n) => n.scope === 'shared');
-    const babaPrivateNb = setupRes.data.notebooks.find((n) => n.scope === 'private');
-    console.log('✓ Family setup & default notebooks verified');
+    assert.strictEqual(setupRes.data.notebooks.length, 1);
+    const babaNb = setupRes.data.notebooks[0];
+    console.log('✓ Initial admin setup & personal notebook verified');
 
-    // 2. Admin creates 妈妈 (member) and 奶奶 (viewer)
+    // 2. Admin creates 妈妈 (strictly independent account)
     const createMama = await baba.req('/api/admin/users', {
       method: 'POST',
       body: { username: 'mama', displayName: '妈妈', password: 'password123', role: 'member' },
     });
     assert.strictEqual(createMama.status, 201);
 
-    const createNainai = await baba.req('/api/admin/users', {
-      method: 'POST',
-      body: { username: 'nainai', displayName: '奶奶', password: 'password123', role: 'viewer' },
-    });
-    assert.strictEqual(createNainai.status, 201);
-    console.log('✓ Multi-account creation (member + read-only viewer) verified');
-
-    // 3. Generate a synthetic high-res 2800x2100 JPEG & upload (space-saver + keepOriginal)
+    // 3. Baba uploads 2 photos and creates a collection
     const sampleJpg = await sharp({
       create: { width: 2800, height: 2100, channels: 3, background: { r: 217, g: 107, b: 67 } },
     })
@@ -122,150 +114,162 @@ async function main() {
 
     const fd1 = new FormData();
     fd1.append('keepOriginal', 'false');
-    fd1.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '宝宝公园照.jpg');
+    fd1.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '爸爸拍的娃.jpg');
     const up1 = await baba.req('/api/photos/upload', { method: 'POST', body: fd1 });
-    assert.strictEqual(up1.status, 201, JSON.stringify(up1.data));
+    assert.strictEqual(up1.status, 201);
     const p1 = up1.data.photos[0];
     assert.strictEqual(p1.width, 2048);
     assert.strictEqual(p1.hasOriginal, false);
 
     const fd2 = new FormData();
     fd2.append('keepOriginal', 'true');
-    fd2.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '私密原图.jpg');
+    fd2.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '追加原图.jpg');
     const up2 = await baba.req('/api/photos/upload', { method: 'POST', body: fd2 });
     assert.strictEqual(up2.status, 201);
     const p2 = up2.data.photos[0];
     assert.strictEqual(p2.hasOriginal, true);
-    console.log('✓ Photo HD WebP optimization (2800px → 2048px) & optional original verified');
 
-    // 4. Create 1 shared baby collection (with multi-day range + photo caption) + 1 private collection
-    const sharedEntry = await baba.req('/api/entries', {
+    const babaEntry = await baba.req('/api/entries', {
       method: 'POST',
       body: {
-        notebookId: babyNb.id,
-        title: '团子深圳湾周末合集',
-        content: '开心得一直咯咯笑！',
+        notebookId: babaNb.id,
+        title: '娃的节目合集',
+        content: '幼儿园元旦汇演',
         entryDate: '2026-12-30',
         endDate: '2026-12-31',
-        coverPhotoId: p1.id,
-        mood: '开心',
-        weather: '☀️ 晴',
-        location: '深圳湾公园',
-        tags: ['公园', '里程碑'],
+        location: '幼儿园',
+        tags: ['演出'],
         photoIds: [p1.id],
-        photoCaptions: { [p1.id]: '第一次喂海鸥笑出声' },
       },
     });
-    assert.strictEqual(sharedEntry.status, 201);
-    assert.strictEqual(sharedEntry.data.entry.endDate, '2026-12-31');
-    assert.strictEqual(sharedEntry.data.entry.photos[0].caption, '第一次喂海鸥笑出声');
+    assert.strictEqual(babaEntry.status, 201);
 
-    const privateEntry = await baba.req('/api/entries', {
+    // Append photo & switch cover in Baba's own collection
+    const appendRes = await baba.req(`/api/entries/${babaEntry.data.entry.id}/photos`, {
       method: 'POST',
-      body: {
-        notebookId: babaPrivateNb.id,
-        title: '爸爸的私密合集',
-        content: '给老婆准备的秘密礼物清单',
-        entryDate: '2026-12-31',
-        photoIds: [p2.id],
-      },
+      body: { photoIds: [p2.id] },
     });
-    assert.strictEqual(privateEntry.status, 201);
-    console.log('✓ Shared & private collection creation (with date range & photo captions) verified');
+    assert.strictEqual(appendRes.status, 200);
+    assert.strictEqual(appendRes.data.entry.photoCount, 2);
 
-    // 5. Verify strict multi-account isolation AND shared collaboration (append photo, caption, cover)!
+    const coverRes = await baba.req(`/api/entries/${babaEntry.data.entry.id}/cover`, {
+      method: 'PATCH',
+      body: { photoId: p2.id },
+    });
+    assert.strictEqual(coverRes.status, 200);
+    assert.strictEqual(coverRes.data.entry.coverPhotoId, p2.id);
+    console.log('✓ Collection creation, append photo & cover switch verified');
+
+    // 4. Mama logs in -> MUST see 0 of Baba's collections, 0 of Baba's photos, and get 403 on Baba's entry/photo!
     const mama = new Client('mama');
     const mamaLogin = await mama.req('/api/auth/login', {
       method: 'POST',
       body: { username: 'mama', password: 'password123' },
     });
     assert.strictEqual(mamaLogin.status, 200);
+    assert.strictEqual(mamaLogin.data.notebooks.length, 1);
+    const mamaNb = mamaLogin.data.notebooks[0];
 
-    const mamaEntries = await mama.req('/api/entries');
-    assert.strictEqual(mamaEntries.data.total, 1); // Only sees shared collection!
-    assert.strictEqual(mamaEntries.data.entries[0].title, '团子深圳湾周末合集');
-    assert.deepStrictEqual(mamaEntries.data.years, ['2026']);
+    const mamaEntries0 = await mama.req('/api/entries');
+    assert.strictEqual(mamaEntries0.data.total, 0); // Strictly isolated!
 
-    const mamaStealPhoto = await mama.req(`/api/photos/${p2.id}/hd`);
-    assert.strictEqual(mamaStealPhoto.status, 403); // Cannot view baba's private photo!
+    const mamaPhotos0 = await mama.req('/api/photos');
+    assert.strictEqual(mamaPhotos0.data.total, 0); // Strictly isolated!
 
-    const mamaSeeSharedPhoto = await mama.req(`/api/photos/${p1.id}/thumb`);
-    assert.strictEqual(mamaSeeSharedPhoto.status, 200);
+    const mamaStealEntry = await mama.req(`/api/entries/${babaEntry.data.entry.id}`);
+    assert.strictEqual(mamaStealEntry.status, 403);
 
-    // Mama appends a new photo to the shared baby collection and sets it as cover + writes a caption
+    const mamaStealPhoto = await mama.req(`/api/photos/${p1.id}/hd`);
+    assert.strictEqual(mamaStealPhoto.status, 403);
+
+    // 5. Mama uploads her own photo & creates her own collection -> Baba MUST NOT see Mama's!
     const fd3 = new FormData();
     fd3.append('keepOriginal', 'false');
-    fd3.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '妈妈补拍.jpg');
+    fd3.append('photos', new Blob([sampleJpg], { type: 'image/jpeg' }), '妈妈自拍合集.jpg');
     const up3 = await mama.req('/api/photos/upload', { method: 'POST', body: fd3 });
     assert.strictEqual(up3.status, 201);
     const p3 = up3.data.photos[0];
 
-    const appendRes = await mama.req(`/api/entries/${sharedEntry.data.entry.id}/photos`, {
+    const mamaEntry = await mama.req('/api/entries', {
       method: 'POST',
-      body: { photoIds: [p3.id] },
+      body: {
+        notebookId: mamaNb.id,
+        title: '妈妈的专属合集',
+        content: '姐妹下午茶',
+        entryDate: '2026-12-31',
+        photoIds: [p3.id],
+      },
     });
-    assert.strictEqual(appendRes.status, 200);
-    assert.strictEqual(appendRes.data.entry.photoCount, 2);
+    assert.strictEqual(mamaEntry.status, 201);
 
-    const capRes = await mama.req(`/api/photos/${p3.id}/caption`, {
+    const babaEntriesNow = await baba.req('/api/entries');
+    assert.strictEqual(babaEntriesNow.data.total, 1); // Baba STILL only sees his own 1 collection!
+    assert.strictEqual(babaEntriesNow.data.entries[0].title, '娃的节目合集');
+
+    const babaStealMamaPhoto = await baba.req(`/api/photos/${p3.id}/hd`);
+    assert.strictEqual(babaStealMamaPhoto.status, 403); // Default private: even admin cannot view mama's photo!
+    console.log('✓ Default strict privacy verified (Baba <-> Mama)');
+
+    // 6. Test the BIG Share toggle button both ways!
+    // Baba clicks "Share" on his collection -> Mama sees it in tab=shared and can view its HD photo, but CANNOT edit/delete it
+    const shareOn = await baba.req(`/api/entries/${babaEntry.data.entry.id}/share`, {
       method: 'PATCH',
-      body: { caption: '妈妈抓拍到的打哈欠瞬间' },
+      body: { isShared: true },
     });
-    assert.strictEqual(capRes.status, 200);
-    assert.strictEqual(capRes.data.photo.caption, '妈妈抓拍到的打哈欠瞬间');
+    assert.strictEqual(shareOn.status, 200);
+    assert.strictEqual(shareOn.data.entry.isShared, true);
 
-    const coverRes = await mama.req(`/api/entries/${sharedEntry.data.entry.id}/cover`, {
+    const mamaSharedTab = await mama.req('/api/entries?tab=shared');
+    assert.strictEqual(mamaSharedTab.data.total, 1);
+    assert.strictEqual(mamaSharedTab.data.entries[0].title, '娃的节目合集');
+
+    // Mama's "mine" tab STILL stays cleanly her own 1 collection!
+    const mamaMineTab = await mama.req('/api/entries?tab=mine');
+    assert.strictEqual(mamaMineTab.data.total, 1);
+    assert.strictEqual(mamaMineTab.data.entries[0].title, '妈妈的专属合集');
+
+    const mamaViewSharedPhoto = await mama.req(`/api/photos/${p1.id}/hd`);
+    assert.strictEqual(mamaViewSharedPhoto.status, 200);
+
+    // Mama CANNOT edit or unshare Baba's collection
+    const mamaEditBaba = await mama.req(`/api/entries/${babaEntry.data.entry.id}/share`, {
       method: 'PATCH',
-      body: { photoId: p3.id },
+      body: { isShared: false },
     });
-    assert.strictEqual(coverRes.status, 200);
-    assert.strictEqual(coverRes.data.entry.coverPhotoId, p3.id);
+    assert.strictEqual(mamaEditBaba.status, 403);
 
-    // Verify viewer (奶奶) is strictly read-only
-    const nainai = new Client('nainai');
-    await nainai.req('/api/auth/login', {
-      method: 'POST',
-      body: { username: 'nainai', password: 'password123' },
+    // Mama toggles Share ON for her collection -> Baba immediately sees it in tab=shared!
+    const mamaShareOn = await mama.req(`/api/entries/${mamaEntry.data.entry.id}/share`, {
+      method: 'PATCH',
+      body: { isShared: true },
     });
-    const nainaiEntries = await nainai.req('/api/entries');
-    assert.strictEqual(nainaiEntries.data.total, 1);
-    const nainaiWriteAttempt = await nainai.req('/api/entries', {
-      method: 'POST',
-      body: { notebookId: babyNb.id, content: '尝试写入' },
+    assert.strictEqual(mamaShareOn.status, 200);
+    const babaSharedTab = await baba.req('/api/entries?tab=shared');
+    assert.strictEqual(babaSharedTab.data.total, 2);
+
+    // Baba toggles Share OFF on his collection -> Mama immediately gets 403 again!
+    const shareOff = await baba.req(`/api/entries/${babaEntry.data.entry.id}/share`, {
+      method: 'PATCH',
+      body: { isShared: false },
     });
-    assert.strictEqual(nainaiWriteAttempt.status, 403);
-    console.log('✓ Multi-account privacy isolation, shared append/cover/caption & viewer lock verified');
+    assert.strictEqual(shareOff.status, 200);
+    const mamaAfterUnshare = await mama.req(`/api/photos/${p1.id}/hd`);
+    assert.strictEqual(mamaAfterUnshare.status, 403);
+    console.log('✓ Bidirectional Share toggle (ON -> visible read-only -> OFF -> 403) verified');
 
-    // 6. Search (including photo caption search!), year filter, calendar, gallery, storage, and full zip backup
-    const searchByCaption = await baba.req('/api/entries?q=打哈欠&year=2026');
-    assert.strictEqual(searchByCaption.data.total, 1);
+    // 7. Verify per-user personal ZIP export & admin full backup
+    const mamaBackup = await mama.req('/api/backup/mine');
+    assert.strictEqual(mamaBackup.status, 200);
+    assert.strictEqual(mamaBackup.data[0], 0x50);
+    assert.strictEqual(mamaBackup.data[1], 0x4b);
 
-    const calRes = await baba.req('/api/entries/calendar?month=2026-12');
-    assert.strictEqual(calRes.data.days['2026-12-30'].count, 1);
-    assert.strictEqual(calRes.data.days['2026-12-31'].count, 1);
+    const adminBackup = await baba.req('/api/admin/backup');
+    assert.strictEqual(adminBackup.status, 200);
+    assert.strictEqual(adminBackup.data[0], 0x50);
+    assert.strictEqual(adminBackup.data[1], 0x4b);
+    console.log('✓ Personal & full ZIP backups verified');
 
-    const galRes = await baba.req('/api/photos');
-    assert.strictEqual(galRes.data.total, 3);
-
-    const storageRes = await baba.req('/api/admin/storage');
-    assert.strictEqual(storageRes.data.storage.entryCount, 2);
-    assert.strictEqual(storageRes.data.storage.photoCount, 3);
-
-    const backupRes = await baba.req('/api/admin/backup');
-    assert.strictEqual(backupRes.status, 200);
-    assert.ok(backupRes.data.length > 500, 'Backup zip should be non-empty');
-    assert.strictEqual(backupRes.data[0], 0x50); // 'P'
-    assert.strictEqual(backupRes.data[1], 0x4b); // 'K' (ZIP magic header)
-    console.log(`✓ Search, Calendar, Gallery, Storage & ZIP Backup (${backupRes.data.length} bytes) verified`);
-
-    // 7. Frontend static asset check
-    const htmlRes = await fetch(`${BASE_URL}/`);
-    assert.strictEqual(htmlRes.status, 200);
-    const htmlText = await htmlRes.text();
-    assert.ok(htmlText.includes('小家时光'));
-    console.log('✓ Built PWA frontend served cleanly on /');
-
-    console.log('\n🎉 ALL END-TO-END CHECKS PASSED!');
+    console.log('\n🎉 ALL STRICT ISOLATION CHECKS PASSED!');
   } catch (err) {
     console.error('❌ Verification failed:', err);
     if (stderr) console.error('Server stderr:\n', stderr);

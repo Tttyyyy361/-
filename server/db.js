@@ -93,7 +93,23 @@ function ensureColumn(table, column, definition) {
 
 ensureColumn('entries', 'end_date', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('entries', 'cover_photo_id', 'TEXT');
+ensureColumn('entries', 'is_shared', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('photos', 'caption', "TEXT NOT NULL DEFAULT ''");
+
+// V3: Strictly independent per-account spaces (convert any legacy shared notebooks to owner's private space)
+db.exec("UPDATE notebooks SET scope = 'private' WHERE scope = 'shared'");
+// Ensure every existing user has at least one personal notebook
+const usersWithoutNb = db
+  .prepare(
+    'SELECT id FROM users WHERE id NOT IN (SELECT DISTINCT owner_id FROM notebooks)'
+  )
+  .all();
+for (const u of usersWithoutNb) {
+  db.prepare(
+    `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
+     VALUES ('我的时光合集', '📷', '仅自己可见的专属照片与回忆合集', 'private', 1, ?, 1)`
+  ).run(u.id);
+}
 
 const DEFAULT_SETTINGS = {
   site_name: '小家时光',
@@ -163,28 +179,19 @@ function sanitizeUser(u) {
 
 function canViewNotebook(user, nb) {
   if (!user || !nb) return false;
-  if (nb.scope === 'shared') return true;
-  if (user.role === 'viewer') return false;
   return nb.owner_id === user.id;
 }
 
 function canWriteNotebook(user, nb) {
   if (!user || !nb) return false;
   if (user.role === 'viewer') return false;
-  if (nb.scope === 'shared') return true;
   return nb.owner_id === user.id;
 }
 
 function getAccessibleNotebookIds(user) {
   if (!user) return [];
-  if (user.role === 'viewer') {
-    return db
-      .prepare("SELECT id FROM notebooks WHERE scope = 'shared'")
-      .all()
-      .map((r) => r.id);
-  }
   return db
-    .prepare("SELECT id FROM notebooks WHERE scope = 'shared' OR owner_id = ?")
+    .prepare('SELECT id FROM notebooks WHERE owner_id = ?')
     .all(user.id)
     .map((r) => r.id);
 }

@@ -7,11 +7,13 @@ import {
   Check,
   ImagePlus,
   Loader2,
+  Lock,
   MapPin,
   Pin,
   Sparkles,
   Star,
   Tag,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from '../utils/api';
@@ -52,6 +54,7 @@ export default function EntryComposerModal({
   const [tags, setTags] = useState(editingEntry?.tags || []);
   const [tagInput, setTagInput] = useState('');
   const [isPinned, setIsPinned] = useState(Boolean(editingEntry?.isPinned));
+  const [isShared, setIsShared] = useState(Boolean(editingEntry?.isShared));
   const [photos, setPhotos] = useState(editingEntry?.photos || []);
   const [coverPhotoId, setCoverPhotoId] = useState(
     editingEntry?.coverPhotoId || editingEntry?.photos?.[0]?.id || null
@@ -188,6 +191,7 @@ export default function EntryComposerModal({
         location,
         tags: finalTags,
         isPinned,
+        isShared,
         photoIds: photos.map((p) => p.id),
         photoCaptions: captions,
       };
@@ -222,7 +226,7 @@ export default function EntryComposerModal({
           >
             {writableNotebooks.map((nb) => (
               <option key={nb.id} value={nb.id}>
-                {nb.icon} {nb.name} ({nb.scope === 'shared' ? '家庭共享' : '私密'})
+                {nb.icon} {nb.name}
               </option>
             ))}
           </select>
@@ -594,6 +598,41 @@ export default function EntryComposerModal({
                 </div>
               )}
             </div>
+
+            <button
+              type="button"
+              onClick={() => setIsShared((v) => !v)}
+              className={`w-full px-3.5 py-3 rounded-2xl border flex items-center justify-between gap-3 transition ${
+                isShared
+                  ? 'bg-sage-soft border-sage/40 text-sage'
+                  : 'bg-paper/60 border-borderWarm text-ink'
+              }`}
+            >
+              <div className="flex items-center gap-2.5 text-left">
+                {isShared ? (
+                  <Users className="w-4 h-4 text-sage shrink-0" />
+                ) : (
+                  <Lock className="w-4 h-4 text-muted shrink-0" />
+                )}
+                <div>
+                  <div className="text-xs sm:text-sm font-semibold">
+                    {isShared ? '同时共享给家人' : '仅自己可见（默认）'}
+                  </div>
+                  <div className="text-[11px] opacity-75">
+                    {isShared
+                      ? '发布后另一半可在「家人共享」看到'
+                      : '只有你自己能看到，发布后也能随时一键开启共享'}
+                  </div>
+                </div>
+              </div>
+              <span
+                className={`px-3 py-1 rounded-full text-xs font-semibold shrink-0 ${
+                  isShared ? 'bg-sage text-white' : 'bg-white border border-borderWarm text-muted'
+                }`}
+              >
+                {isShared ? '已开启' : '未共享'}
+              </span>
+            </button>
 
             <label className="flex items-center gap-2 text-xs text-muted cursor-pointer pt-1">
               <input

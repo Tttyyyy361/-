@@ -7,6 +7,7 @@ import {
   ImagePlus,
   LayoutGrid,
   Loader2,
+  Lock,
   MapPin,
   Pin,
   Rows3,
@@ -14,6 +15,7 @@ import {
   Sparkles,
   Star,
   Trash2,
+  Users,
 } from 'lucide-react';
 import { api } from '../utils/api';
 import { computeBabyAge, formatDateRange, MOOD_OPTIONS } from '../utils/date';
@@ -37,21 +39,29 @@ export default function CollectionDetailView({
   const [keepOriginal, setKeepOriginal] = useState(Boolean(settings?.defaultKeepOriginal));
   const [uploading, setUploading] = useState(false);
   const [uploadProgress, setUploadProgress] = useState(0);
+  const [togglingShare, setTogglingShare] = useState(false);
 
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
 
-  const canModify =
-    currentUser &&
-    currentUser.role !== 'viewer' &&
-    (currentUser.id === entry.authorId ||
-      currentUser.role === 'admin' ||
-      (entry.notebookScope === 'shared' && currentUser.role === 'member'));
+  const isOwner = currentUser && currentUser.id === entry.authorId;
+  const canModify = Boolean(isOwner);
+  const canDelete = Boolean(isOwner);
 
-  const canDelete =
-    currentUser &&
-    currentUser.role !== 'viewer' &&
-    (currentUser.id === entry.authorId || currentUser.role === 'admin');
+  async function handleToggleShare() {
+    if (!isOwner || togglingShare) return;
+    setTogglingShare(true);
+    try {
+      const next = !entry.isShared;
+      const res = await api.setEntryShare(entry.id, next);
+      onUpdated(res.entry);
+      onToast(next ? '已开启共享 👨‍👩‍👧 家人现在可以在「家人共享」看到' : '已收回为仅自己可见 🔒');
+    } catch (err) {
+      onToast(err.message, 'error');
+    } finally {
+      setTogglingShare(false);
+    }
+  }
 
   const babyAgeLabel =
     entry.isBabyBook && settings?.babyBirthday
@@ -264,9 +274,7 @@ export default function CollectionDetailView({
               {MOOD_EMOJI[entry.mood] || '✨'} {entry.mood}
             </span>
           )}
-          <span>
-            {entry.authorName} · 共 {photos.length} 张照片
-          </span>
+          <span>共 {photos.length} 张照片</span>
         </div>
 
         {entry.content && (
@@ -286,6 +294,58 @@ export default function CollectionDetailView({
                 #{tag}
               </button>
             ))}
+          </div>
+        )}
+
+        {/* Prominent One-Tap Share Toggle Button (Owner) OR Shared-By Banner (Spouse) */}
+        {isOwner ? (
+          <button
+            type="button"
+            disabled={togglingShare}
+            onClick={handleToggleShare}
+            className={`w-full mt-2 px-4 py-3.5 rounded-2xl border flex items-center justify-between gap-3 transition active:scale-[0.99] ${
+              entry.isShared
+                ? 'bg-sage text-white border-sage shadow-md shadow-sage/20'
+                : 'bg-white text-ink border-borderWarm hover:border-sage/60 shadow-sm'
+            }`}
+          >
+            <div className="flex items-center gap-3 text-left min-w-0">
+              <div
+                className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                  entry.isShared ? 'bg-white/20 text-white' : 'bg-paper text-muted'
+                }`}
+              >
+                {entry.isShared ? <Users className="w-5 h-5" /> : <Lock className="w-5 h-5" />}
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold">
+                  {entry.isShared ? '已共享给家人' : '当前仅自己可见'}
+                </div>
+                <div
+                  className={`text-xs truncate ${
+                    entry.isShared ? 'text-white/85' : 'text-muted'
+                  }`}
+                >
+                  {entry.isShared
+                    ? '另一半在「家人共享」里可以看到本合集'
+                    : '点这里一键共享，另一半就能看到这个合集'}
+                </div>
+              </div>
+            </div>
+            <span
+              className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 ${
+                entry.isShared
+                  ? 'bg-white/20 text-white'
+                  : 'bg-sage text-white'
+              }`}
+            >
+              {togglingShare ? '切换中...' : entry.isShared ? '取消共享' : '一键共享'}
+            </span>
+          </button>
+        ) : (
+          <div className="mt-2 px-4 py-3 rounded-2xl bg-sage-soft border border-sage/25 text-sage flex items-center gap-2.5 text-xs sm:text-sm font-medium">
+            <Users className="w-4 h-4 shrink-0" />
+            <span>由「{entry.authorName}」共享给家人的合集（仅浏览与下载高清图）</span>
           </div>
         )}
       </section>

@@ -17,8 +17,8 @@ import { computeBabyAge, formatBytes, getTodayStr, NOTEBOOK_ICONS } from '../uti
 
 const ROLE_LABELS = {
   admin: '管理员',
-  member: '家庭成员（可写可看）',
-  viewer: '长辈只读（仅看共享）',
+  member: '独立成员',
+  viewer: '独立成员',
 };
 
 export default function SettingsView({
@@ -60,7 +60,6 @@ export default function SettingsView({
   // New notebook form
   const [nbName, setNbName] = useState('');
   const [nbIcon, setNbIcon] = useState('📖');
-  const [nbScope, setNbScope] = useState('private');
   const [nbBaby, setNbBaby] = useState(false);
 
   useEffect(() => {
@@ -181,13 +180,12 @@ export default function SettingsView({
       const res = await api.createNotebook({
         name: nbName.trim(),
         icon: nbIcon,
-        scope: nbScope,
-        isBabyBook: nbScope === 'shared' && nbBaby,
+        isBabyBook: nbBaby,
       });
       setNbName('');
       setNbBaby(false);
       onNotebooksUpdated(res.notebooks);
-      onToast('新笔记本创建成功');
+      onToast('新分类本创建成功');
     } catch (err) {
       onToast(err.message, 'error');
     }
@@ -225,15 +223,24 @@ export default function SettingsView({
               <p className="text-xs text-muted">实时监控硬盘容量，珍贵回忆随时打包带走</p>
             </div>
           </div>
-          {isAdmin && (
+          <div className="flex flex-wrap items-center gap-2 shrink-0">
             <a
-              href="/api/admin/backup"
-              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-medium shadow-sm transition shrink-0"
+              href="/api/backup/mine"
+              className="inline-flex items-center gap-1.5 px-3.5 py-2 rounded-full bg-accent hover:bg-accent-hover text-white text-xs font-medium shadow-sm transition"
             >
               <Download className="w-3.5 h-3.5" />
-              <span>一键整库备份 (.zip)</span>
+              <span>导出我的合集 (.zip)</span>
             </a>
-          )}
+            {isAdmin && (
+              <a
+                href="/api/admin/backup"
+                className="inline-flex items-center gap-1.5 px-3 py-2 rounded-full bg-paper border border-borderWarm hover:border-accent text-ink text-xs font-medium transition"
+              >
+                <Download className="w-3.5 h-3.5" />
+                <span>整机备份</span>
+              </a>
+            )}
+          </div>
         </div>
 
         {storage && (
@@ -388,9 +395,9 @@ export default function SettingsView({
               <Users className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-serif text-base font-bold text-ink">家庭成员账号（多账户管理）</h2>
+              <h2 className="font-serif text-base font-bold text-ink">家庭多账户管理</h2>
               <p className="text-xs text-muted">
-                给另一半开「家庭成员」账号，或给爷爷奶奶开「长辈只读」账号，各自独立登录
+                各管各的、默认完全私密；只有合集主人点「一键共享」大按钮后，对方才能在「家人共享」里看到
               </p>
             </div>
           </div>
@@ -495,9 +502,8 @@ export default function SettingsView({
                 onChange={(e) => setNewUserRole(e.target.value)}
                 className="px-3 py-2 rounded-xl border border-borderWarm bg-white text-sm focus:outline-none focus:border-accent"
               >
-                <option value="member">家庭成员（可写可看）</option>
-                <option value="viewer">长辈只读（仅看共享）</option>
-                <option value="admin">共同管理员</option>
+                <option value="member">独立账号（各管各的）</option>
+                <option value="admin">管理员账号</option>
               </select>
             </div>
             <button
@@ -519,15 +525,14 @@ export default function SettingsView({
               <BookOpen className="w-5 h-5" />
             </div>
             <div>
-              <h2 className="font-serif text-base font-bold text-ink">笔记本管理</h2>
-              <p className="text-xs text-muted">可新建私密本或家庭共享主题本（如旅行相册、育儿记录）</p>
+              <h2 className="font-serif text-base font-bold text-ink">我的分类本</h2>
+              <p className="text-xs text-muted">仅自己可见，可按主题建多个分类（如娃的成长、旅行、日常）</p>
             </div>
           </div>
 
           <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
             {notebooks.map((nb) => {
-              const canDelete =
-                notebooks.length > 1 && (nb.ownerId === currentUser.id || isAdmin);
+              const canDelete = notebooks.length > 1;
               return (
                 <div
                   key={nb.id}
@@ -537,25 +542,16 @@ export default function SettingsView({
                     <div className="flex items-center gap-1.5 font-medium text-sm text-ink">
                       <span>{nb.icon}</span>
                       <span className="truncate">{nb.name}</span>
-                      <span
-                        className={`text-[10px] px-1.5 py-0.5 rounded-full ${
-                          nb.scope === 'shared'
-                            ? 'bg-sage-soft text-sage'
-                            : 'bg-white border border-borderWarm text-muted'
-                        }`}
-                      >
-                        {nb.scope === 'shared' ? '共享' : '私密'}
-                      </span>
                     </div>
                     <p className="text-xs text-muted mt-0.5">
-                      {nb.entryCount} 篇日记 · {nb.photoCount} 张照片
+                      {nb.entryCount} 个合集 · {nb.photoCount} 张照片
                     </p>
                   </div>
                   {canDelete && (
                     <button
                       onClick={() => handleDeleteNotebook(nb)}
                       className="p-1.5 rounded-lg text-muted hover:text-red-600 hover:bg-red-50 transition"
-                      title="删除笔记本"
+                      title="删除分类本"
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
@@ -590,36 +586,26 @@ export default function SettingsView({
                 type="text"
                 value={nbName}
                 onChange={(e) => setNbName(e.target.value)}
-                placeholder="新笔记本名称（如：全家旅行）"
+                placeholder="新分类本名称（如：亲子旅行 / 娃的日常）"
                 className="flex-1 min-w-[160px] px-3 py-2 rounded-xl border border-borderWarm bg-white text-sm focus:outline-none focus:border-accent"
                 required
               />
-              <select
-                value={nbScope}
-                onChange={(e) => setNbScope(e.target.value)}
-                className="px-3 py-2 rounded-xl border border-borderWarm bg-white text-sm focus:outline-none focus:border-accent"
-              >
-                <option value="private">🔒 仅自己可见</option>
-                <option value="shared">👨‍👩‍👧 全家共享</option>
-              </select>
               <button
                 type="submit"
                 className="px-4 py-2 rounded-xl bg-accent hover:bg-accent-hover text-white text-xs font-medium transition"
               >
-                新建笔记本
+                新建分类本
               </button>
             </div>
-            {nbScope === 'shared' && (
-              <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
-                <input
-                  type="checkbox"
-                  checked={nbBaby}
-                  onChange={(e) => setNbBaby(e.target.checked)}
-                  className="w-4 h-4 accent-sage"
-                />
-                <span>开启宝宝月龄徽章（自动标出宝宝几岁几个月）</span>
-              </label>
-            )}
+            <label className="inline-flex items-center gap-2 text-xs text-muted cursor-pointer">
+              <input
+                type="checkbox"
+                checked={nbBaby}
+                onChange={(e) => setNbBaby(e.target.checked)}
+                className="w-4 h-4 accent-sage"
+              />
+              <span>开启宝宝月龄徽章（自动标出宝宝几岁几个月）</span>
+            </label>
           </form>
         </section>
       )}

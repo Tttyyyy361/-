@@ -10,6 +10,7 @@ import {
   Settings,
   Sparkles,
   Tag,
+  Users,
   X,
 } from 'lucide-react';
 import { api } from './utils/api';
@@ -34,9 +35,12 @@ export default function App() {
 
   // Navigation & filter state
   const [activeTab, setActiveTab] = useState('collections'); // collections | calendar | gallery | settings
+  const [spaceTab, setSpaceTab] = useState('mine'); // 'mine' (only mine) | 'shared' (shared by family)
   const [selectedNotebook, setSelectedNotebook] = useState('all'); // 'all' or notebook id
   const [selectedYear, setSelectedYear] = useState(''); // '' = all years, or '2026'
   const [availableYears, setAvailableYears] = useState([]);
+  const [myCount, setMyCount] = useState(0);
+  const [sharedCount, setSharedCount] = useState(0);
   const [searchInput, setSearchInput] = useState('');
   const [searchQuery, setSearchQuery] = useState('');
   const [selectedTag, setSelectedTag] = useState('');
@@ -111,7 +115,8 @@ export default function App() {
       setLoadingEntries(true);
       try {
         const res = await api.getEntries({
-          notebook_id: selectedNotebook,
+          tab: spaceTab,
+          notebook_id: spaceTab === 'mine' ? selectedNotebook : 'all',
           year: selectedYear,
           q: searchQuery,
           tag: selectedTag,
@@ -121,6 +126,8 @@ export default function App() {
         setEntries((prev) => (append ? [...prev, ...(res.entries || [])] : res.entries || []));
         setTotalEntries(res.total || 0);
         setAvailableYears(res.years || []);
+        if (typeof res.myCount === 'number') setMyCount(res.myCount);
+        if (typeof res.sharedCount === 'number') setSharedCount(res.sharedCount);
         setPage(pageNum);
       } catch (err) {
         showToast(err.message, 'error');
@@ -128,7 +135,7 @@ export default function App() {
         setLoadingEntries(false);
       }
     },
-    [user, selectedNotebook, selectedYear, searchQuery, selectedTag, showToast]
+    [user, spaceTab, selectedNotebook, selectedYear, searchQuery, selectedTag, showToast]
   );
 
   useEffect(() => {
@@ -219,6 +226,18 @@ export default function App() {
     setEntries((prev) => prev.map((e) => (e.id === updatedEntry.id ? updatedEntry : e)));
     setRefreshKey((k) => k + 1);
     refreshNotebooks();
+  }
+
+  async function handleCardToggleShare(entry) {
+    try {
+      const next = !entry.isShared;
+      const res = await api.setEntryShare(entry.id, next);
+      setEntries((prev) => prev.map((e) => (e.id === entry.id ? res.entry : e)));
+      setRefreshKey((k) => k + 1);
+      showToast(next ? '已共享给家人 👨‍👩‍👧' : '已收回为仅自己可见 🔒');
+    } catch (err) {
+      showToast(err.message, 'error');
+    }
   }
 
   async function handleDeleteEntry(entry) {
@@ -322,7 +341,7 @@ export default function App() {
               { id: 'collections', label: '时光合集馆', icon: FolderHeart },
               { id: 'calendar', label: '日历索引', icon: Calendar },
               { id: 'gallery', label: '全部照片墙', icon: ImageIcon },
-              { id: 'settings', label: '家人与设置', icon: Settings },
+              { id: 'settings', label: '账号与设置', icon: Settings },
             ].map((item) => {
               const Icon = item.icon;
               const active = activeTab === item.id;
@@ -442,11 +461,7 @@ export default function App() {
           <div className="min-w-0 flex-1">
             <div className="text-sm font-semibold text-ink truncate">{user.displayName}</div>
             <div className="text-xs text-muted truncate">
-              {user.role === 'admin'
-                ? '家庭管理员'
-                : user.role === 'viewer'
-                ? '长辈只读账号'
-                : '家庭成员'}
+              {user.role === 'admin' ? '管理员 · 独立空间' : '独立空间'}
             </div>
           </div>
         </button>
@@ -474,7 +489,7 @@ export default function App() {
             </div>
           </div>
 
-          {activeTab !== 'settings' && !activeCollection && (
+          {activeTab !== 'settings' && !activeCollection && spaceTab === 'mine' && (
             <select
               value={selectedNotebook}
               onChange={(e) =>
@@ -482,7 +497,7 @@ export default function App() {
               }
               className="text-xs font-medium bg-white border border-borderWarm rounded-full px-3 py-1.5 text-ink max-w-[140px] focus:outline-none focus:border-accent"
             >
-              <option value="all">✨ 全部合集</option>
+              <option value="all">✨ 全部分类</option>
               {notebooks.map((nb) => (
                 <option key={nb.id} value={nb.id}>
                   {nb.icon} {nb.name}
@@ -518,7 +533,58 @@ export default function App() {
             <>
               {/* Collections Cover Wall (Home) */}
               {activeTab === 'collections' && (
-                <div className="space-y-6">
+                <div className="space-y-5">
+                  {/* BIG Two-Button Space Switcher: 我的合集 vs 家人共享 */}
+                  <div className="grid grid-cols-2 gap-2 p-1.5 bg-white rounded-2xl border border-borderWarm shadow-sm">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSpaceTab('mine');
+                        setSelectedYear('');
+                        setSelectedTag('');
+                      }}
+                      className={`py-2.5 px-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition ${
+                        spaceTab === 'mine'
+                          ? 'bg-accent text-white shadow-sm'
+                          : 'text-muted hover:text-ink hover:bg-paper'
+                      }`}
+                    >
+                      <FolderHeart className="w-4 h-4" />
+                      <span>我的合集</span>
+                      <span
+                        className={`text-xs px-1.5 py-0.5 rounded-full ${
+                          spaceTab === 'mine' ? 'bg-white/20 text-white' : 'bg-paper text-muted'
+                        }`}
+                      >
+                        {myCount}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setSpaceTab('shared');
+                        setSelectedYear('');
+                        setSelectedTag('');
+                      }}
+                      className={`py-2.5 px-3 rounded-xl text-sm font-semibold flex items-center justify-center gap-2 transition ${
+                        spaceTab === 'shared'
+                          ? 'bg-sage text-white shadow-sm'
+                          : 'text-muted hover:text-ink hover:bg-paper'
+                      }`}
+                    >
+                      <Users className="w-4 h-4" />
+                      <span>家人共享</span>
+                      <span
+                        className={`text-xs px-1.5 py-0.5 rounded-full ${
+                          spaceTab === 'shared' ? 'bg-white/20 text-white' : 'bg-paper text-muted'
+                        }`}
+                      >
+                        {sharedCount}
+                      </span>
+                    </button>
+                  </div>
+
                   {/* Search & Year Filter Bar */}
                   <div className="space-y-3">
                     <div className="flex flex-col sm:flex-row sm:items-center gap-2.5">
@@ -608,14 +674,18 @@ export default function App() {
                       <h2 className="font-serif text-xl font-bold text-ink">
                         {searchQuery || selectedTag || selectedYear
                           ? '没有找到匹配的合集'
-                          : '创建你们的第一个回忆合集'}
+                          : spaceTab === 'shared'
+                          ? '还没有家人共享的合集'
+                          : '创建你的第一个回忆合集'}
                       </h2>
                       <p className="text-sm text-muted max-w-md mx-auto leading-relaxed">
                         {searchQuery || selectedTag || selectedYear
                           ? '换个关键词试试，或者清除筛选条件'
-                          : '每次带娃出门、家庭聚餐、成长里程碑，随手拍完直接建一个合集——记下日期与细节，以后随时一秒翻出来回味。'}
+                          : spaceTab === 'shared'
+                          ? '任何合集默认仅自己可见；当你或另一半点开合集的「一键共享」大按钮后，就会出现在这里。'
+                          : '每次带娃出门或记录日常，拍完直接建一个合集——默认仅自己可见，想给另一半看时随时点一下「一键共享」。'}
                       </p>
-                      {canWrite && !searchQuery && !selectedTag && !selectedYear && (
+                      {canWrite && spaceTab === 'mine' && !searchQuery && !selectedTag && !selectedYear && (
                         <div className="pt-2">
                           <button
                             onClick={() => openNewComposer()}
@@ -643,9 +713,12 @@ export default function App() {
                               <CollectionCard
                                 key={entry.id}
                                 entry={entry}
+                                currentUser={user}
                                 settings={settings}
+                                showAuthorBadge={spaceTab === 'shared'}
                                 onOpen={handleOpenCollection}
                                 onSelectTag={(t) => setSelectedTag(t)}
+                                onToggleShare={handleCardToggleShare}
                               />
                             ))}
                           </div>
@@ -666,9 +739,12 @@ export default function App() {
                               <CollectionCard
                                 key={entry.id}
                                 entry={entry}
+                                currentUser={user}
                                 settings={settings}
+                                showAuthorBadge={spaceTab === 'shared'}
                                 onOpen={handleOpenCollection}
                                 onSelectTag={(t) => setSelectedTag(t)}
+                                onToggleShare={handleCardToggleShare}
                               />
                             ))}
                           </div>

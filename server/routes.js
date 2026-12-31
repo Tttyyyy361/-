@@ -77,35 +77,23 @@ function parseTags(raw) {
 }
 
 function listAccessibleNotebooks(user) {
-  const rows =
-    user.role === 'viewer'
-      ? db
-          .prepare(
-            `SELECT n.*,
-              (SELECT COUNT(*) FROM entries e WHERE e.notebook_id = n.id) AS entry_count,
-              (SELECT COUNT(*) FROM photos p JOIN entries e ON p.entry_id = e.id WHERE e.notebook_id = n.id) AS photo_count
-            FROM notebooks n
-            WHERE n.scope = 'shared'
-            ORDER BY n.is_baby_book DESC, n.scope DESC, n.sort_order ASC, n.id ASC`
-          )
-          .all()
-      : db
-          .prepare(
-            `SELECT n.*,
-              (SELECT COUNT(*) FROM entries e WHERE e.notebook_id = n.id) AS entry_count,
-              (SELECT COUNT(*) FROM photos p JOIN entries e ON p.entry_id = e.id WHERE e.notebook_id = n.id) AS photo_count
-            FROM notebooks n
-            WHERE n.scope = 'shared' OR n.owner_id = ?
-            ORDER BY n.is_baby_book DESC, n.scope DESC, n.sort_order ASC, n.id ASC`
-          )
-          .all(user.id);
+  const rows = db
+    .prepare(
+      `SELECT n.*,
+        (SELECT COUNT(*) FROM entries e WHERE e.notebook_id = n.id) AS entry_count,
+        (SELECT COUNT(*) FROM photos p JOIN entries e ON p.entry_id = e.id WHERE e.notebook_id = n.id) AS photo_count
+      FROM notebooks n
+      WHERE n.owner_id = ?
+      ORDER BY n.sort_order ASC, n.id ASC`
+    )
+    .all(user.id);
 
   return rows.map((n) => ({
     id: n.id,
     name: n.name,
     icon: n.icon,
     description: n.description,
-    scope: n.scope,
+    scope: 'private',
     isBabyBook: Boolean(n.is_baby_book),
     ownerId: n.owner_id,
     entryCount: n.entry_count,
@@ -155,6 +143,7 @@ function hydrateEntries(rows) {
       location: r.location,
       tags: parseTags(r.tags),
       isPinned: Boolean(r.is_pinned),
+      isShared: Boolean(r.is_shared),
       photoCount: entryPhotos.length,
       photos: entryPhotos,
       createdAt: r.created_at,
@@ -209,13 +198,8 @@ router.post('/setup', (req, res) => {
 
     db.prepare(
       `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
-       VALUES (?, ?, ?, 'shared', 1, ?, 1)`
-    ).run('宝宝成长本', '🍼', '全家人共同记录宝宝的每一个成长瞬间', adminId);
-
-    db.prepare(
-      `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
-       VALUES (?, ?, ?, 'private', 0, ?, 2)`
-    ).run('我的私密日记', '🔒', '仅自己可见的日常随笔与心情', adminId);
+       VALUES (?, ?, ?, 'private', 1, ?, 1)`
+    ).run('我的时光合集', '📷', '仅自己可见的专属照片与回忆合集', adminId);
 
     return db.prepare('SELECT * FROM users WHERE id = ?').get(adminId);
   });
@@ -311,22 +295,21 @@ router.get('/notebooks', requireAuth, (req, res) => {
 });
 
 router.post('/notebooks', requireAuth, requireWriter, (req, res) => {
-  const { name, icon, description, scope, isBabyBook } = req.body || {};
+  const { name, icon, description, isBabyBook } = req.body || {};
   const cleanName = String(name || '').trim();
   if (!cleanName || cleanName.length > 30) {
-    return res.status(400).json({ error: '笔记本名称需为 1~30 个字' });
+    return res.status(400).json({ error: '分类本名称需为 1~30 个字' });
   }
-  const cleanScope = scope === 'shared' ? 'shared' : 'private';
-  const cleanIcon = String(icon || (cleanScope === 'shared' ? '👨‍👩‍👧' : '📔')).slice(0, 8);
+  const cleanIcon = String(icon || '📖').slice(0, 8);
   const cleanDesc = String(description || '').trim().slice(0, 120);
-  const babyFlag = cleanScope === 'shared' && isBabyBook ? 1 : 0;
+  const babyFlag = isBabyBook ? 1 : 0;
 
   const info = db
     .prepare(
       `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
-       VALUES (?, ?, ?, ?, ?, ?, 10)`
+       VALUES (?, ?, ?, 'private', ?, ?, 10)`
     )
-    .run(cleanName, cleanIcon, cleanDesc, cleanScope, babyFlag, req.user.id);
+    .run(cleanName, cleanIcon, cleanDesc, babyFlag, req.user.id);
 
   const notebooks = listAccessibleNotebooks(req.user);
   res.status(201).json({
@@ -337,16 +320,15 @@ router.post('/notebooks', requireAuth, requireWriter, (req, res) => {
 
 router.put('/notebooks/:id', requireAuth, requireWriter, (req, res) => {
   const nb = db.prepare('SELECT * FROM notebooks WHERE id = ?').get(req.params.id);
-  if (!nb) return res.status(404).json({ error: '笔记本不存在' });
-  if (nb.owner_id !== req.user.id && req.user.role !== 'admin') {
-    return res.status(403).json({ error: '无权修改该笔记本' });
+  if (!nb) return res.status(404).json({ error: '分类本不存在' });
+  if (nb.owner_id !== req.user.id) {
+    return res.status(403).json({ error: '无权修改该分类本' });
   }
   const { name, icon, description, isBabyBook } = req.body || {};
   const cleanName = String(name || nb.name).trim().slice(0, 30);
   const cleanIcon = String(icon || nb.icon).slice(0, 8);
   const cleanDesc = description !== undefined ? String(description).trim().slice(0, 120) : nb.description;
-  const babyFlag =
-    nb.scope === 'shared' && isBabyBook !== undefined ? (isBabyBook ? 1 : 0) : nb.is_baby_book;
+  const babyFlag = isBabyBook !== undefined ? (isBabyBook ? 1 : 0) : nb.is_baby_book;
 
   db.prepare(
     'UPDATE notebooks SET name = ?, icon = ?, description = ?, is_baby_book = ? WHERE id = ?'
@@ -357,9 +339,9 @@ router.put('/notebooks/:id', requireAuth, requireWriter, (req, res) => {
 
 router.delete('/notebooks/:id', requireAuth, requireWriter, (req, res) => {
   const nb = db.prepare('SELECT * FROM notebooks WHERE id = ?').get(req.params.id);
-  if (!nb) return res.status(404).json({ error: '笔记本不存在' });
-  if (nb.owner_id !== req.user.id && req.user.role !== 'admin') {
-    return res.status(403).json({ error: '无权删除该笔记本' });
+  if (!nb) return res.status(404).json({ error: '分类本不存在' });
+  if (nb.owner_id !== req.user.id) {
+    return res.status(403).json({ error: '无权删除该分类本' });
   }
   const accessible = listAccessibleNotebooks(req.user);
   if (accessible.length <= 1) {
@@ -426,26 +408,23 @@ router.post(
 );
 
 router.get('/photos', requireAuth, (req, res) => {
-  const nbIds = getAccessibleNotebookIds(req.user);
-  if (nbIds.length === 0) return res.json({ photos: [], total: 0 });
-
-  const { notebook_id, scope } = req.query;
+  const { notebook_id, tab = 'mine' } = req.query;
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(100, Math.max(1, Number(req.query.limit) || 48));
   const offset = (page - 1) * limit;
 
-  const where = [`e.notebook_id IN (${nbIds.map(() => '?').join(',')})`];
-  const params = [...nbIds];
+  const where = [];
+  const params = [];
 
-  if (notebook_id && notebook_id !== 'all') {
-    const nid = Number(notebook_id);
-    if (!nbIds.includes(nid)) return res.json({ photos: [], total: 0 });
-    where.push('e.notebook_id = ?');
-    params.push(nid);
-  }
-  if (scope === 'shared' || scope === 'private') {
-    where.push('n.scope = ?');
-    params.push(scope);
+  if (tab === 'shared') {
+    where.push('e.is_shared = 1');
+  } else {
+    where.push('n.owner_id = ?');
+    params.push(req.user.id);
+    if (notebook_id && notebook_id !== 'all') {
+      where.push('e.notebook_id = ?');
+      params.push(Number(notebook_id));
+    }
   }
 
   const whereSql = where.join(' AND ');
@@ -461,7 +440,7 @@ router.get('/photos', requireAuth, (req, res) => {
 
   const rows = db
     .prepare(
-      `SELECT p.*, e.entry_date, e.title AS entry_title, n.name AS notebook_name,
+      `SELECT p.*, e.entry_date, e.title AS entry_title, e.is_shared, n.name AS notebook_name,
               n.is_baby_book, u.display_name AS uploader_name
        FROM photos p
        JOIN entries e ON p.entry_id = e.id
@@ -481,6 +460,7 @@ router.get('/photos', requireAuth, (req, res) => {
       ...formatPhotoResponse(p),
       entryDate: p.entry_date,
       entryTitle: p.entry_title,
+      isShared: Boolean(p.is_shared),
       notebookName: p.notebook_name,
       isBabyBook: Boolean(p.is_baby_book),
       uploaderName: p.uploader_name,
@@ -497,15 +477,15 @@ router.get('/photos/:id/:variant', requireAuth, (req, res) => {
   const photo = db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
   if (!photo) return res.status(404).json({ error: '照片不存在' });
 
-  // Authorization check
+  // Authorization check: owner OR collection is explicitly shared
   if (photo.entry_id) {
     const entry = db
-      .prepare('SELECT e.*, n.scope, n.owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?')
+      .prepare('SELECT e.is_shared, n.owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?')
       .get(photo.entry_id);
-    if (!entry || !canViewNotebook(req.user, { scope: entry.scope, owner_id: entry.owner_id })) {
+    if (!entry || (entry.owner_id !== req.user.id && !entry.is_shared)) {
       return res.status(403).json({ error: '无权查看此照片' });
     }
-  } else if (photo.uploader_id !== req.user.id && req.user.role !== 'admin') {
+  } else if (photo.uploader_id !== req.user.id) {
     return res.status(403).json({ error: '无权查看此照片' });
   }
 
@@ -545,7 +525,7 @@ router.delete('/photos/:id', requireAuth, requireWriter, (req, res) => {
   const photo = db.prepare('SELECT * FROM photos WHERE id = ?').get(req.params.id);
   if (!photo) return res.status(404).json({ error: '照片不存在' });
 
-  if (photo.uploader_id !== req.user.id && req.user.role !== 'admin') {
+  if (photo.uploader_id !== req.user.id) {
     return res.status(403).json({ error: '无权删除此照片' });
   }
   if (photo.entry_id) {
@@ -565,15 +545,12 @@ router.patch('/photos/:id/caption', requireAuth, requireWriter, (req, res) => {
 
   if (photo.entry_id) {
     const entry = db
-      .prepare('SELECT e.*, n.scope, n.owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?')
+      .prepare('SELECT e.*, n.owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?')
       .get(photo.entry_id);
-    if (!entry) return res.status(404).json({ error: '所属合集不存在' });
-    const canEdit =
-      req.user.role === 'admin' ||
-      entry.author_id === req.user.id ||
-      (entry.scope === 'shared' && req.user.role === 'member');
-    if (!canEdit) return res.status(403).json({ error: '无权修改该照片备注' });
-  } else if (photo.uploader_id !== req.user.id && req.user.role !== 'admin') {
+    if (!entry || entry.owner_id !== req.user.id) {
+      return res.status(403).json({ error: '无权修改该照片备注' });
+    }
+  } else if (photo.uploader_id !== req.user.id) {
     return res.status(403).json({ error: '无权修改该照片备注' });
   }
 
@@ -586,27 +563,25 @@ router.patch('/photos/:id/caption', requireAuth, requireWriter, (req, res) => {
 // ---------- Entries (Diaries) ----------
 
 router.get('/entries', requireAuth, (req, res) => {
-  const nbIds = getAccessibleNotebookIds(req.user);
-  if (nbIds.length === 0) return res.json({ entries: [], total: 0, years: [] });
-
-  const { notebook_id, scope, q, tag, date, month, year, author_id } = req.query;
+  const { notebook_id, tab = 'mine', q, tag, date, month, year } = req.query;
   const page = Math.max(1, Number(req.query.page) || 1);
   const limit = Math.min(60, Math.max(1, Number(req.query.limit) || 24));
   const offset = (page - 1) * limit;
 
-  const where = [`e.notebook_id IN (${nbIds.map(() => '?').join(',')})`];
-  const params = [...nbIds];
+  const where = [];
+  const params = [];
 
-  if (notebook_id && notebook_id !== 'all') {
-    const nid = Number(notebook_id);
-    if (!nbIds.includes(nid)) return res.json({ entries: [], total: 0, years: [] });
-    where.push('e.notebook_id = ?');
-    params.push(nid);
+  if (tab === 'shared') {
+    where.push('e.is_shared = 1');
+  } else {
+    where.push('n.owner_id = ?');
+    params.push(req.user.id);
+    if (notebook_id && notebook_id !== 'all') {
+      where.push('e.notebook_id = ?');
+      params.push(Number(notebook_id));
+    }
   }
-  if (scope === 'shared' || scope === 'private') {
-    where.push('n.scope = ?');
-    params.push(scope);
-  }
+
   if (date && /^\d{4}-\d{2}-\d{2}$/.test(date)) {
     where.push('e.entry_date = ?');
     params.push(date);
@@ -618,10 +593,6 @@ router.get('/entries', requireAuth, (req, res) => {
   if (year && /^\d{4}$/.test(year)) {
     where.push("substr(e.entry_date, 1, 4) = ?");
     params.push(year);
-  }
-  if (author_id) {
-    where.push('e.author_id = ?');
-    params.push(Number(author_id));
   }
   if (tag) {
     where.push('e.tags LIKE ?');
@@ -636,23 +607,33 @@ router.get('/entries', requireAuth, (req, res) => {
     params.push(like, like, like, like, like);
   }
 
-  // Distinct years available under current notebook scope
-  const yearScopeWhere = [`e.notebook_id IN (${nbIds.map(() => '?').join(',')})`];
-  const yearScopeParams = [...nbIds];
-  if (notebook_id && notebook_id !== 'all') {
-    yearScopeWhere.push('e.notebook_id = ?');
-    yearScopeParams.push(Number(notebook_id));
+  // Distinct years available under current tab
+  const yearWhere = tab === 'shared' ? ['e.is_shared = 1'] : ['n.owner_id = ?'];
+  const yearParams = tab === 'shared' ? [] : [req.user.id];
+  if (tab !== 'shared' && notebook_id && notebook_id !== 'all') {
+    yearWhere.push('e.notebook_id = ?');
+    yearParams.push(Number(notebook_id));
   }
   const years = db
     .prepare(
       `SELECT DISTINCT substr(e.entry_date, 1, 4) AS y
        FROM entries e
-       WHERE ${yearScopeWhere.join(' AND ')}
+       JOIN notebooks n ON e.notebook_id = n.id
+       WHERE ${yearWhere.join(' AND ')}
        ORDER BY y DESC`
     )
-    .all(...yearScopeParams)
+    .all(...yearParams)
     .map((r) => r.y)
     .filter(Boolean);
+
+  const sharedCount = db
+    .prepare('SELECT COUNT(*) AS c FROM entries WHERE is_shared = 1')
+    .get().c;
+  const myCount = db
+    .prepare(
+      'SELECT COUNT(*) AS c FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE n.owner_id = ?'
+    )
+    .get(req.user.id).c;
 
   const whereSql = where.join(' AND ');
   const total = db
@@ -684,26 +665,29 @@ router.get('/entries', requireAuth, (req, res) => {
     page,
     limit,
     years,
+    myCount,
+    sharedCount,
     entries: hydrateEntries(rows),
   });
 });
 
 router.get('/entries/calendar', requireAuth, (req, res) => {
-  const nbIds = getAccessibleNotebookIds(req.user);
-  if (nbIds.length === 0) return res.json({ days: {}, onThisDay: [] });
-
   const now = new Date();
   const defaultMonth = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   const month = /^\d{4}-\d{2}$/.test(req.query.month || '') ? req.query.month : defaultMonth;
-  const { notebook_id } = req.query;
+  const { notebook_id, tab = 'mine' } = req.query;
 
-  const where = [`e.notebook_id IN (${nbIds.map(() => '?').join(',')})`, "substr(e.entry_date, 1, 7) = ?"];
-  const params = [...nbIds, month];
-  if (notebook_id && notebook_id !== 'all') {
-    const nid = Number(notebook_id);
-    if (!nbIds.includes(nid)) return res.json({ days: {}, onThisDay: [] });
-    where.push('e.notebook_id = ?');
-    params.push(nid);
+  const where = ["substr(e.entry_date, 1, 7) = ?"];
+  const params = [month];
+  if (tab === 'shared') {
+    where.push('e.is_shared = 1');
+  } else {
+    where.push('n.owner_id = ?');
+    params.push(req.user.id);
+    if (notebook_id && notebook_id !== 'all') {
+      where.push('e.notebook_id = ?');
+      params.push(Number(notebook_id));
+    }
   }
 
   const rows = db
@@ -711,6 +695,7 @@ router.get('/entries/calendar', requireAuth, (req, res) => {
       `SELECT e.id, e.entry_date, e.title, e.mood,
               (SELECT p.id FROM photos p WHERE p.entry_id = e.id ORDER BY p.sort_order ASC LIMIT 1) AS cover_photo_id
        FROM entries e
+       JOIN notebooks n ON e.notebook_id = n.id
        WHERE ${where.join(' AND ')}
        ORDER BY e.entry_date ASC, e.created_at DESC`
     )
@@ -730,9 +715,10 @@ router.get('/entries/calendar', requireAuth, (req, res) => {
     }
   }
 
-  // "On this day" (previous years matching today's MM-DD)
   const mmdd = `${String(now.getMonth() + 1).padStart(2, '0')}-${String(now.getDate()).padStart(2, '0')}`;
   const thisYear = String(now.getFullYear());
+  const otdWhere = tab === 'shared' ? 'e.is_shared = 1' : 'n.owner_id = ?';
+  const otdParams = tab === 'shared' ? [mmdd, thisYear] : [req.user.id, mmdd, thisYear];
   const onThisDayRows = db
     .prepare(
       `SELECT e.*,
@@ -742,13 +728,13 @@ router.get('/entries/calendar', requireAuth, (req, res) => {
        FROM entries e
        JOIN notebooks n ON e.notebook_id = n.id
        JOIN users u ON e.author_id = u.id
-       WHERE e.notebook_id IN (${nbIds.map(() => '?').join(',')})
+       WHERE ${otdWhere}
          AND substr(e.entry_date, 6, 5) = ?
          AND substr(e.entry_date, 1, 4) < ?
        ORDER BY e.entry_date DESC
        LIMIT 6`
     )
-    .all(...nbIds, mmdd, thisYear);
+    .all(...otdParams);
 
   res.json({
     month,
@@ -758,12 +744,15 @@ router.get('/entries/calendar', requireAuth, (req, res) => {
 });
 
 router.get('/entries/tags', requireAuth, (req, res) => {
-  const nbIds = getAccessibleNotebookIds(req.user);
-  if (nbIds.length === 0) return res.json({ tags: [] });
-
-  const rows = db
-    .prepare(`SELECT tags FROM entries WHERE notebook_id IN (${nbIds.map(() => '?').join(',')})`)
-    .all(...nbIds);
+  const tab = req.query.tab || 'mine';
+  const rows =
+    tab === 'shared'
+      ? db.prepare('SELECT tags FROM entries WHERE is_shared = 1').all()
+      : db
+          .prepare(
+            'SELECT e.tags FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE n.owner_id = ?'
+          )
+          .all(req.user.id);
 
   const counts = new Map();
   for (const r of rows) {
@@ -793,9 +782,9 @@ router.get('/entries/:id', requireAuth, (req, res) => {
     )
     .get(req.params.id);
 
-  if (!row) return res.status(404).json({ error: '日记不存在' });
-  if (!canViewNotebook(req.user, { scope: row.notebook_scope, owner_id: row.notebook_owner_id })) {
-    return res.status(403).json({ error: '无权查看此日记' });
+  if (!row) return res.status(404).json({ error: '合集不存在' });
+  if (row.notebook_owner_id !== req.user.id && !row.is_shared) {
+    return res.status(403).json({ error: '无权查看此合集' });
   }
   res.json({ entry: hydrateEntries([row])[0] });
 });
@@ -813,6 +802,7 @@ router.post('/entries', requireAuth, requireWriter, (req, res) => {
     location = '',
     tags = [],
     isPinned = false,
+    isShared = false,
     photoIds = [],
     photoCaptions = {},
   } = req.body || {};
@@ -854,8 +844,8 @@ router.post('/entries', requireAuth, requireWriter, (req, res) => {
       .prepare(
         `INSERT INTO entries (
           notebook_id, author_id, title, content, entry_date, end_date, cover_photo_id,
-          mood, weather, location, tags, is_pinned
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
+          mood, weather, location, tags, is_pinned, is_shared
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
       )
       .run(
         nb.id,
@@ -869,7 +859,8 @@ router.post('/entries', requireAuth, requireWriter, (req, res) => {
         String(weather).slice(0, 20),
         String(location).trim().slice(0, 60),
         cleanTags,
-        isPinned ? 1 : 0
+        isPinned ? 1 : 0,
+        isShared ? 1 : 0
       );
 
     const entryId = info.lastInsertRowid;
@@ -906,15 +897,11 @@ router.post('/entries', requireAuth, requireWriter, (req, res) => {
 router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
   const existing = db
     .prepare(
-      'SELECT e.*, n.scope AS notebook_scope FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
     )
     .get(req.params.id);
   if (!existing) return res.status(404).json({ error: '合集不存在' });
-  const canEdit =
-    existing.author_id === req.user.id ||
-    req.user.role === 'admin' ||
-    (existing.notebook_scope === 'shared' && req.user.role === 'member');
-  if (!canEdit) {
+  if (existing.notebook_owner_id !== req.user.id) {
     return res.status(403).json({ error: '无权编辑该合集' });
   }
 
@@ -930,6 +917,7 @@ router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
     location = existing.location,
     tags,
     isPinned,
+    isShared,
     photoIds,
     photoCaptions,
   } = req.body || {};
@@ -948,6 +936,7 @@ router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
       : '';
   const cleanTags = tags !== undefined ? JSON.stringify(parseTags(tags)) : existing.tags;
   const pinnedVal = isPinned !== undefined ? (isPinned ? 1 : 0) : existing.is_pinned;
+  const sharedVal = isShared !== undefined ? (isShared ? 1 : 0) : existing.is_shared;
 
   let nextCoverId =
     coverPhotoId !== undefined ? (coverPhotoId ? String(coverPhotoId) : null) : existing.cover_photo_id;
@@ -963,7 +952,7 @@ router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
     db.prepare(
       `UPDATE entries
        SET notebook_id = ?, title = ?, content = ?, entry_date = ?, end_date = ?, cover_photo_id = ?,
-           mood = ?, weather = ?, location = ?, tags = ?, is_pinned = ?,
+           mood = ?, weather = ?, location = ?, tags = ?, is_pinned = ?, is_shared = ?,
            updated_at = datetime('now', 'localtime')
        WHERE id = ?`
     ).run(
@@ -978,6 +967,7 @@ router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
       String(location).trim().slice(0, 60),
       cleanTags,
       pinnedVal,
+      sharedVal,
       existing.id
     );
 
@@ -1033,16 +1023,13 @@ router.put('/entries/:id', requireAuth, requireWriter, (req, res) => {
 router.post('/entries/:id/photos', requireAuth, requireWriter, (req, res) => {
   const existing = db
     .prepare(
-      'SELECT e.*, n.scope AS notebook_scope FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
     )
     .get(req.params.id);
   if (!existing) return res.status(404).json({ error: '合集不存在' });
-
-  const canEdit =
-    existing.author_id === req.user.id ||
-    req.user.role === 'admin' ||
-    (existing.notebook_scope === 'shared' && req.user.role === 'member');
-  if (!canEdit) return res.status(403).json({ error: '无权向该合集追加照片' });
+  if (existing.notebook_owner_id !== req.user.id) {
+    return res.status(403).json({ error: '无权向该合集追加照片' });
+  }
 
   const photoIds = Array.isArray(req.body?.photoIds)
     ? req.body.photoIds.map(String).filter(Boolean)
@@ -1088,20 +1075,49 @@ router.post('/entries/:id/photos', requireAuth, requireWriter, (req, res) => {
   res.json({ entry: hydrateEntries([row])[0] });
 });
 
+// One-tap big toggle button: share or unshare a collection with family
+router.patch('/entries/:id/share', requireAuth, requireWriter, (req, res) => {
+  const existing = db
+    .prepare(
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+    )
+    .get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '合集不存在' });
+  if (existing.notebook_owner_id !== req.user.id) {
+    return res.status(403).json({ error: '只有合集创建者可以开关共享' });
+  }
+
+  const nextShared = req.body?.isShared ? 1 : 0;
+  db.prepare(
+    "UPDATE entries SET is_shared = ?, updated_at = datetime('now', 'localtime') WHERE id = ?"
+  ).run(nextShared, existing.id);
+
+  const row = db
+    .prepare(
+      `SELECT e.*,
+              n.name AS notebook_name, n.icon AS notebook_icon,
+              n.scope AS notebook_scope, n.is_baby_book,
+              u.display_name AS author_name, u.avatar_color AS author_color
+       FROM entries e
+       JOIN notebooks n ON e.notebook_id = n.id
+       JOIN users u ON e.author_id = u.id
+       WHERE e.id = ?`
+    )
+    .get(existing.id);
+  res.json({ entry: hydrateEntries([row])[0] });
+});
+
 // Set any photo in a collection as the collection's cover photo
 router.patch('/entries/:id/cover', requireAuth, requireWriter, (req, res) => {
   const existing = db
     .prepare(
-      'SELECT e.*, n.scope AS notebook_scope FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
     )
     .get(req.params.id);
   if (!existing) return res.status(404).json({ error: '合集不存在' });
-
-  const canEdit =
-    existing.author_id === req.user.id ||
-    req.user.role === 'admin' ||
-    (existing.notebook_scope === 'shared' && req.user.role === 'member');
-  if (!canEdit) return res.status(403).json({ error: '无权修改该合集封面' });
+  if (existing.notebook_owner_id !== req.user.id) {
+    return res.status(403).json({ error: '无权修改该合集封面' });
+  }
 
   const photoId = String(req.body?.photoId || '');
   const photo = db
@@ -1128,11 +1144,47 @@ router.patch('/entries/:id/cover', requireAuth, requireWriter, (req, res) => {
   res.json({ entry: hydrateEntries([row])[0] });
 });
 
+// One-tap big toggle button: share or unshare a collection with family
+router.patch('/entries/:id/share', requireAuth, requireWriter, (req, res) => {
+  const existing = db
+    .prepare(
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+    )
+    .get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '合集不存在' });
+  if (existing.notebook_owner_id !== req.user.id) {
+    return res.status(403).json({ error: '只有合集创建者可以开关共享' });
+  }
+
+  const nextShared = req.body?.isShared ? 1 : 0;
+  db.prepare(
+    "UPDATE entries SET is_shared = ?, updated_at = datetime('now', 'localtime') WHERE id = ?"
+  ).run(nextShared, existing.id);
+
+  const row = db
+    .prepare(
+      `SELECT e.*,
+              n.name AS notebook_name, n.icon AS notebook_icon,
+              n.scope AS notebook_scope, n.is_baby_book,
+              u.display_name AS author_name, u.avatar_color AS author_color
+       FROM entries e
+       JOIN notebooks n ON e.notebook_id = n.id
+       JOIN users u ON e.author_id = u.id
+       WHERE e.id = ?`
+    )
+    .get(existing.id);
+  res.json({ entry: hydrateEntries([row])[0] });
+});
+
 router.delete('/entries/:id', requireAuth, requireWriter, (req, res) => {
-  const existing = db.prepare('SELECT * FROM entries WHERE id = ?').get(req.params.id);
-  if (!existing) return res.status(404).json({ error: '日记不存在' });
-  if (existing.author_id !== req.user.id && req.user.role !== 'admin') {
-    return res.status(403).json({ error: '只能删除自己发布的日记' });
+  const existing = db
+    .prepare(
+      'SELECT e.*, n.owner_id AS notebook_owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?'
+    )
+    .get(req.params.id);
+  if (!existing) return res.status(404).json({ error: '合集不存在' });
+  if (existing.notebook_owner_id !== req.user.id) {
+    return res.status(403).json({ error: '只能删除自己的合集' });
   }
   const photos = db.prepare('SELECT * FROM photos WHERE entry_id = ?').all(existing.id);
   for (const photo of photos) {
@@ -1169,7 +1221,7 @@ router.post('/admin/users', requireAuth, requireAdmin, (req, res) => {
   const cleanUser = String(username || '').trim();
   const cleanName = String(displayName || '').trim() || cleanUser;
   const cleanPwd = String(password || '');
-  const validRole = ['admin', 'member', 'viewer'].includes(role) ? role : 'member';
+  const validRole = role === 'admin' ? 'admin' : 'member';
 
   if (!/^[a-zA-Z0-9_.-]{2,32}$/.test(cleanUser)) {
     return res.status(400).json({ error: '账号请使用 2~32 位字母、数字或下划线' });
@@ -1196,12 +1248,10 @@ router.post('/admin/users', requireAuth, requireAdmin, (req, res) => {
       .run(cleanUser, cleanName, hashPassword(cleanPwd), validRole, color);
     const uid = info.lastInsertRowid;
 
-    if (validRole !== 'viewer') {
-      db.prepare(
-        `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
-         VALUES (?, ?, ?, 'private', 0, ?, 2)`
-      ).run('我的私密日记', '🔒', '仅自己可见的日常随笔与心情', uid);
-    }
+    db.prepare(
+      `INSERT INTO notebooks (name, icon, description, scope, is_baby_book, owner_id, sort_order)
+       VALUES (?, ?, ?, 'private', 1, ?, 1)`
+    ).run('我的时光合集', '📷', '仅自己可见的专属照片与回忆合集', uid);
     return db.prepare('SELECT * FROM users WHERE id = ?').get(uid);
   });
 
@@ -1276,6 +1326,91 @@ router.put('/admin/settings', requireAuth, requireAdmin, (req, res) => {
 
 router.get('/admin/storage', requireAuth, (_req, res) => {
   res.json({ storage: getStorageStats() });
+});
+
+// Export ONLY the currently logged-in user's own collections + photos as a portable .zip
+router.get('/backup/mine', requireAuth, async (req, res) => {
+  const now = new Date();
+  const stamp = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(
+    now.getDate()
+  ).padStart(2, '0')}_${String(now.getHours()).padStart(2, '0')}${String(
+    now.getMinutes()
+  ).padStart(2, '0')}`;
+  const safeUser = String(req.user.username || 'user').replace(/[^a-zA-Z0-9_-]/g, '_');
+  const filename = `xiaojia-${safeUser}-${stamp}.zip`;
+
+  res.setHeader('Content-Type', 'application/zip');
+  res.setHeader(
+    'Content-Disposition',
+    `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`
+  );
+
+  const archive = archiver('zip', { zlib: { level: 5 } });
+  archive.on('error', () => {
+    if (!res.headersSent) res.status(500).end();
+  });
+  archive.pipe(res);
+
+  const myEntries = db
+    .prepare(
+      `SELECT e.*, n.name AS notebook_name
+       FROM entries e
+       JOIN notebooks n ON e.notebook_id = n.id
+       WHERE n.owner_id = ?
+       ORDER BY e.entry_date DESC, e.id DESC`
+    )
+    .all(req.user.id);
+
+  const photoStmt = db.prepare(
+    'SELECT * FROM photos WHERE entry_id = ? ORDER BY sort_order ASC, created_at ASC'
+  );
+  const safeFolder = (s) => String(s || '未分类').replace(/[\\/:*?"<>|]/g, '_').slice(0, 40);
+
+  archive.append(
+    `小家时光 个人合集备份 (${req.user.display_name} · ${stamp})\n\n目录说明：\n- markdown/ : 你的全部合集文字记录\n- photos/   : 你的全部高清及原图照片\n`,
+    { name: 'README.txt' }
+  );
+
+  const addedPhotoPaths = new Set();
+  for (const e of myEntries) {
+    const photos = photoStmt.all(e.id);
+    const nbDir = safeFolder(e.notebook_name);
+    const titlePart = safeFolder(e.title || `合集_${e.id}`);
+    const tags = parseTags(e.tags);
+    const dateLine = e.end_date ? `${e.entry_date} ~ ${e.end_date}` : e.entry_date;
+    const lines = [`# ${e.title || e.entry_date}`, '', `- **日期**：${dateLine}`];
+    if (e.location) lines.push(`- **地点**：${e.location}`);
+    if (e.mood) lines.push(`- **心情**：${e.mood}`);
+    if (e.weather) lines.push(`- **天气**：${e.weather}`);
+    if (tags.length) lines.push(`- **标签**：${tags.map((t) => `#${t}`).join(' ')}`);
+    lines.push('', e.content || '', '');
+
+    if (photos.length > 0) {
+      lines.push('## 照片', '');
+      for (const p of photos) {
+        const bestRel = p.original_path || p.hd_path;
+        lines.push(`![${p.original_filename || p.id}](../../photos/${bestRel})`);
+        const hdAbs = path.resolve(UPLOADS_DIR, p.hd_path);
+        if (fs.existsSync(hdAbs) && !addedPhotoPaths.has(p.hd_path)) {
+          addedPhotoPaths.add(p.hd_path);
+          archive.file(hdAbs, { name: `photos/${p.hd_path}` });
+        }
+        if (p.original_path) {
+          const origAbs = path.resolve(UPLOADS_DIR, p.original_path);
+          if (fs.existsSync(origAbs) && !addedPhotoPaths.has(p.original_path)) {
+            addedPhotoPaths.add(p.original_path);
+            archive.file(origAbs, { name: `photos/${p.original_path}` });
+          }
+        }
+      }
+      lines.push('');
+    }
+    archive.append(lines.join('\n'), {
+      name: `markdown/${nbDir}/${e.entry_date}_${e.id}_${titlePart}.md`,
+    });
+  }
+
+  await archive.finalize();
 });
 
 // Stream a complete self-contained backup (.zip) with readable Markdown + all photos + SQLite DB
