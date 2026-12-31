@@ -78,9 +78,12 @@ systemctl daemon-reload
 systemctl enable "${SERVICE_NAME}"
 systemctl restart "${SERVICE_NAME}"
 
-# 6. 配置 Nginx 反向代理（开放大文件上传 120M，适配批量高清照片）
-echo "[6/6] 配置 Nginx 80 端口反代..."
-cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<'EOF'
+# 6. 配置 Nginx 反向代理（若已开启 HTTPS 证书则保留 443 HTTPS 配置不被覆盖）
+echo "[6/6] 配置 Nginx 反向代理..."
+if [ -f /etc/ssl/xiaojia/fullchain.pem ] && [ -f /etc/ssl/xiaojia/privkey.pem ]; then
+  echo "   检测到已启用 HTTPS 证书，保留现有 80/443 HTTPS 配置"
+else
+  cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<'EOF'
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
@@ -100,6 +103,7 @@ server {
     }
 }
 EOF
+fi
 
 rm -f /etc/nginx/sites-enabled/default
 ln -sf "/etc/nginx/sites-available/${SERVICE_NAME}" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
