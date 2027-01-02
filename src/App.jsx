@@ -1,4 +1,4 @@
-import React, { useCallback, useEffect, useMemo, useState } from 'react';
+import React, { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import {
   Calendar,
   Camera,
@@ -54,11 +54,106 @@ export default function App() {
   const [refreshKey, setRefreshKey] = useState(0);
   const [activeCollection, setActiveCollection] = useState(null);
 
-  // Composer & Lightbox
+  // Composer, Lightbox & Device Viewing Quality ('std' = fast 960px, 'hd' = full 2048px)
   const [composerOpen, setComposerOpen] = useState(false);
   const [editingEntry, setEditingEntry] = useState(null);
   const [composerDate, setComposerDate] = useState('');
   const [lightboxState, setLightboxState] = useState(null); // { photos, index }
+  const [viewQuality, setViewQuality] = useState(() => {
+    try {
+      return localStorage.getItem('xiaojia_view_quality') === 'hd' ? 'hd' : 'std';
+    } catch {
+      return 'std';
+    }
+  });
+
+  const handleChangeViewQuality = useCallback((nextQuality) => {
+    const clean = nextQuality === 'hd' ? 'hd' : 'std';
+    setViewQuality(clean);
+    try {
+      localStorage.setItem('xiaojia_view_quality', clean);
+    } catch (_) {}
+  }, []);
+
+  // Native swipe-right / system back history stack management
+  const layerStackRef = useRef([]);
+  const pushHistoryLayer = useCallback((layerName) => {
+    layerStackRef.current.push(layerName);
+    window.history.pushState({ xjLayer: layerName, depth: layerStackRef.current.length }, '');
+  }, []);
+
+  const popHistoryLayer = useCallback((fallbackClose) => {
+    if (layerStackRef.current.length > 0) {
+      window.history.back();
+    } else if (typeof fallbackClose === 'function') {
+      fallbackClose();
+    }
+  }, []);
+
+  useEffect(() => {
+    const onPopState = () => {
+      const popped = layerStackRef.current.pop();
+      if (popped === 'lightbox') {
+        setLightboxState(null);
+        return;
+      }
+      if (popped === 'composer') {
+        setComposerOpen(false);
+        setEditingEntry(null);
+        return;
+      }
+      if (popped === 'collection') {
+        setActiveCollection(null);
+        return;
+      }
+      if (popped === 'tab') {
+        setActiveTab('collections');
+        return;
+      }
+      // Fallback safeguard if browser history popped unexpectedly
+      setLightboxState((lb) => {
+        if (lb) return null;
+        setComposerOpen((co) => {
+          if (co) {
+            setEditingEntry(null);
+            return false;
+          }
+          setActiveCollection((ac) => {
+            if (ac) return null;
+            setActiveTab((tab) => (tab !== 'collections' ? 'collections' : tab));
+            return null;
+          });
+          return false;
+        });
+        return null;
+      });
+    };
+    window.addEventListener('popstate', onPopState);
+    return () => window.removeEventListener('popstate', onPopState);
+  }, []);
+
+  const navigateTab = useCallback(
+    (nextTab) => {
+      if (activeCollection) {
+        setActiveCollection(null);
+      }
+      if (nextTab === 'collections') {
+        // Clear any stacked tab/collection layers cleanly
+        const steps = layerStackRef.current.length;
+        if (steps > 0) {
+          layerStackRef.current = [];
+          window.history.go(-steps);
+        }
+        setActiveTab('collections');
+        return;
+      }
+      if (activeTab === 'collections' && !layerStackRef.current.includes('tab')) {
+        pushHistoryLayer('tab');
+      }
+      setActiveTab(nextTab);
+    },
+    [activeCollection, activeTab, pushHistoryLayer]
+  );
 
   // Toast feedback
   const [toast, setToast] = useState(null);
@@ -197,12 +292,14 @@ export default function App() {
     setEditingEntry(null);
     setComposerDate(dateStr);
     setComposerOpen(true);
+    pushHistoryLayer('composer');
   }
 
   function openEditComposer(entry) {
     setEditingEntry(entry);
     setComposerDate(entry.entryDate);
     setComposerOpen(true);
+    pushHistoryLayer('composer');
   }
 
   async function openCollectionById(entryId) {
@@ -210,6 +307,7 @@ export default function App() {
       const res = await api.getEntry(entryId);
       setActiveCollection(res.entry);
       setActiveTab('collections');
+      pushHistoryLayer('collection');
       window.scrollTo({ top: 0, behavior: 'smooth' });
     } catch (err) {
       showToast(err.message, 'error');
@@ -218,7 +316,13 @@ export default function App() {
 
   function handleOpenCollection(entry) {
     setActiveCollection(entry);
+    pushHistoryLayer('collection');
     window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  function handleOpenLightbox(photos, idx) {
+    setLightboxState({ photos, index: idx });
+    pushHistoryLayer('lightbox');
   }
 
   function handleCollectionUpdated(updatedEntry) {
@@ -263,7 +367,17 @@ export default function App() {
     setRefreshKey((k) => k + 1);
     refreshNotebooks();
     if (savedEntry) {
-      // Immediately open the newly created or updated collection so user sees their album right away!
+      // Swap 'composer' layer into 'collection' (or pop 'composer' if already inside collection)
+      const stack = layerStackRef.current;
+      if (isEdit && stack[stack.length - 1] === 'composer') {
+        stack.pop();
+        window.history.back();
+      } else if (stack[stack.length - 1] === 'composer') {
+        stack[stack.length - 1] = 'collection';
+        window.history.replaceState({ xjLayer: 'collection', depth: stack.length }, '');
+      } else {
+        pushHistoryLayer('collection');
+      }
       setActiveCollection(savedEntry);
       setActiveTab('collections');
       window.scrollTo({ top: 0, behavior: 'smooth' });
@@ -517,16 +631,17 @@ export default function App() {
               entry={activeCollection}
               currentUser={user}
               settings={settings}
-              onBack={() => setActiveCollection(null)}
+              viewQuality={viewQuality}
+              onChangeViewQuality={handleChangeViewQuality}
+              onBack={() => popHistoryLayer(() => setActiveCollection(null))}
               onUpdated={handleCollectionUpdated}
               onEdit={openEditComposer}
               onDelete={handleDeleteEntry}
               onSelectTag={(t) => {
                 setSelectedTag(t);
-                setActiveCollection(null);
-                setActiveTab('collections');
+                navigateTab('collections');
               }}
-              onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
+              onOpenLightbox={handleOpenLightbox}
               onToast={showToast}
             />
           ) : (
@@ -789,7 +904,7 @@ export default function App() {
               {activeTab === 'gallery' && (
                 <GalleryView
                   notebookId={selectedNotebook}
-                  onOpenLightbox={(photos, idx) => setLightboxState({ photos, index: idx })}
+                  onOpenLightbox={handleOpenLightbox}
                   refreshKey={refreshKey}
                 />
               )}
@@ -800,6 +915,8 @@ export default function App() {
                   currentUser={user}
                   settings={settings}
                   notebooks={notebooks}
+                  viewQuality={viewQuality}
+                  onChangeViewQuality={handleChangeViewQuality}
                   onUserUpdated={(u) => setUser(u)}
                   onSettingsUpdated={(s) => setSettings(s)}
                   onNotebooksUpdated={(nbs) => setNotebooks(nbs)}
@@ -816,10 +933,7 @@ export default function App() {
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-30 bg-white/95 backdrop-blur-md border-t border-borderWarm px-2 pt-1.5 safe-bottom">
         <div className="max-w-md mx-auto grid grid-cols-5 items-center">
           <button
-            onClick={() => {
-              setActiveCollection(null);
-              setActiveTab('collections');
-            }}
+            onClick={() => navigateTab('collections')}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'collections' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -829,10 +943,7 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => {
-              setActiveCollection(null);
-              setActiveTab('calendar');
-            }}
+            onClick={() => navigateTab('calendar')}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'calendar' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -856,10 +967,7 @@ export default function App() {
           </div>
 
           <button
-            onClick={() => {
-              setActiveCollection(null);
-              setActiveTab('gallery');
-            }}
+            onClick={() => navigateTab('gallery')}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'gallery' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -869,10 +977,7 @@ export default function App() {
           </button>
 
           <button
-            onClick={() => {
-              setActiveCollection(null);
-              setActiveTab('settings');
-            }}
+            onClick={() => navigateTab('settings')}
             className={`flex flex-col items-center py-1 text-[11px] gap-0.5 ${
               activeTab === 'settings' ? 'text-accent font-medium' : 'text-muted'
             }`}
@@ -892,10 +997,12 @@ export default function App() {
           editingEntry={editingEntry}
           existingTags={tags}
           settings={settings}
-          onClose={() => {
-            setComposerOpen(false);
-            setEditingEntry(null);
-          }}
+          onClose={() =>
+            popHistoryLayer(() => {
+              setComposerOpen(false);
+              setEditingEntry(null);
+            })
+          }
           onSaved={handleEntrySaved}
         />
       )}
@@ -905,15 +1012,16 @@ export default function App() {
         <PhotoLightbox
           photos={lightboxState.photos}
           index={lightboxState.index}
-          onClose={() => setLightboxState(null)}
+          viewQuality={viewQuality}
+          onClose={() => popHistoryLayer(() => setLightboxState(null))}
           onChangeIndex={(nextIdx) =>
             setLightboxState((prev) => (prev ? { ...prev, index: nextIdx } : null))
           }
           onOpenEntry={
             activeTab === 'gallery'
               ? (entryId) => {
-                  setLightboxState(null);
-                  openCollectionById(entryId);
+                  popHistoryLayer(() => setLightboxState(null));
+                  setTimeout(() => openCollectionById(entryId), 60);
                 }
               : undefined
           }

@@ -120,6 +120,29 @@ async function main() {
     const p1 = up1.data.photos[0];
     assert.strictEqual(p1.width, 2048);
     assert.strictEqual(p1.hasOriginal, false);
+    assert.ok(p1.stdUrl, 'Should provide fast 960px standard preview URL');
+    assert.ok(p1.stdSize > 0 && p1.stdSize <= p1.hdSize, 'Standard preview should be compact');
+
+    // Verify fast std image endpoint + video upload & HTTP 206 Range streaming
+    const stdFetch = await baba.req(p1.stdUrl);
+    assert.strictEqual(stdFetch.status, 200);
+
+    const fakeMp4 = Buffer.from(
+      '00000018667479706d703432000000006d70343269736f6d0000000866726565' + '00'.repeat(128),
+      'hex'
+    );
+    const fdVid = new FormData();
+    fdVid.append('keepOriginal', 'false');
+    fdVid.append('photos', new Blob([fakeMp4], { type: 'video/mp4' }), '宝宝跳舞.mp4');
+    const upVid = await baba.req('/api/photos/upload', { method: 'POST', body: fdVid });
+    assert.strictEqual(upVid.status, 201, JSON.stringify(upVid.data));
+    const v1 = upVid.data.photos[0];
+    assert.strictEqual(v1.mediaType, 'video');
+    assert.ok(v1.videoUrl);
+
+    const vidRangeRes = await baba.req(v1.videoUrl, { headers: { Range: 'bytes=0-31' } });
+    assert.strictEqual(vidRangeRes.status, 206, 'Video endpoint must support HTTP 206 Range streaming');
+    console.log('✓ Fast 960px standard preview & Video upload + HTTP 206 Range streaming verified');
 
     const fd2 = new FormData();
     fd2.append('keepOriginal', 'true');

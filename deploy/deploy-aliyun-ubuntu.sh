@@ -33,7 +33,7 @@ fi
 echo "[2/6] 安装基础工具与 Nginx..."
 export DEBIAN_FRONTEND=noninteractive
 apt-get update -qq
-apt-get install -y -qq curl ca-certificates gnupg nginx build-essential python3 libheif-examples
+apt-get install -y -qq curl ca-certificates gnupg nginx build-essential python3 libheif-examples ffmpeg
 
 # 3. 安装 Node.js 20 LTS
 if ! command -v node >/dev/null 2>&1 || [ "$(node -v | cut -d. -f1 | tr -d v)" -lt 20 ]; then
@@ -81,7 +81,8 @@ systemctl restart "${SERVICE_NAME}"
 # 6. 配置 Nginx 反向代理（若已开启 HTTPS 证书则保留 443 HTTPS 配置不被覆盖）
 echo "[6/6] 配置 Nginx 反向代理..."
 if [ -f /etc/ssl/xiaojia/fullchain.pem ] && [ -f /etc/ssl/xiaojia/privkey.pem ]; then
-  echo "   检测到已启用 HTTPS 证书，保留现有 80/443 HTTPS 配置"
+  echo "   检测到已启用 HTTPS 证书，保留现有 80/443 HTTPS 配置并升级大文件上传上限至 300M"
+  sed -i 's/client_max_body_size 120M;/client_max_body_size 300M;/g' "/etc/nginx/sites-available/${SERVICE_NAME}" || true
 else
   cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<'EOF'
 server {
@@ -89,7 +90,7 @@ server {
     listen [::]:80 default_server;
     server_name _;
 
-    client_max_body_size 120M;
+    client_max_body_size 300M;
 
     location / {
         proxy_pass http://127.0.0.1:3000;

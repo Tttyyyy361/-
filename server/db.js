@@ -95,6 +95,12 @@ ensureColumn('entries', 'end_date', "TEXT NOT NULL DEFAULT ''");
 ensureColumn('entries', 'cover_photo_id', 'TEXT');
 ensureColumn('entries', 'is_shared', 'INTEGER NOT NULL DEFAULT 0');
 ensureColumn('photos', 'caption', "TEXT NOT NULL DEFAULT ''");
+ensureColumn('photos', 'std_path', 'TEXT');
+ensureColumn('photos', 'std_size', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('photos', 'media_type', "TEXT NOT NULL DEFAULT 'image'");
+ensureColumn('photos', 'video_path', 'TEXT');
+ensureColumn('photos', 'video_size', 'INTEGER NOT NULL DEFAULT 0');
+ensureColumn('photos', 'duration', 'REAL NOT NULL DEFAULT 0');
 
 // V3: Strictly independent per-account spaces (convert any legacy shared notebooks to owner's private space)
 db.exec("UPDATE notebooks SET scope = 'private' WHERE scope = 'shared'");

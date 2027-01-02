@@ -8,9 +8,11 @@ import {
   LogOut,
   Plus,
   Shield,
+  Sparkles,
   Trash2,
   UserPlus,
   Users,
+  Zap,
 } from 'lucide-react';
 import { api } from '../utils/api';
 import { computeBabyAge, formatBytes, getTodayStr, NOTEBOOK_ICONS } from '../utils/date';
@@ -25,6 +27,8 @@ export default function SettingsView({
   currentUser,
   settings,
   notebooks,
+  viewQuality = 'std',
+  onChangeViewQuality,
   onUserUpdated,
   onSettingsUpdated,
   onNotebooksUpdated,
@@ -211,6 +215,79 @@ export default function SettingsView({
 
   return (
     <div className="space-y-6 pb-8">
+      {/* Per-Device Viewing Quality Preference (Fast SD vs Full HD) */}
+      <section className="bg-white rounded-3xl border border-borderWarm p-5 sm:p-6 space-y-4">
+        <div className="flex items-center gap-2.5">
+          <div className="w-9 h-9 rounded-2xl bg-accent-soft text-accent flex items-center justify-center">
+            <Zap className="w-5 h-5" />
+          </div>
+          <div>
+            <h2 className="font-serif text-base font-bold text-ink">看图画质偏好（本机生效）</h2>
+            <p className="text-xs text-muted">
+              标清模式打开速度快 5 倍，合集页右上角也能随时一键切换
+            </p>
+          </div>
+        </div>
+
+        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+          <button
+            type="button"
+            onClick={() => {
+              onChangeViewQuality && onChangeViewQuality('std');
+              onToast('已切换为「极速标清」模式 ⚡ 翻看合集秒开');
+            }}
+            className={`text-left p-4 rounded-2xl border transition ${
+              viewQuality !== 'hd'
+                ? 'border-sage bg-sage-soft/70 ring-2 ring-sage/20'
+                : 'border-borderWarm bg-paper/40 hover:border-sage/50'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm text-ink inline-flex items-center gap-1.5">
+                <Zap className="w-4 h-4 text-sage" />
+                极速标清（推荐）
+              </span>
+              {viewQuality !== 'hd' && (
+                <span className="px-2 py-0.5 rounded-full bg-sage text-white text-[10px] font-medium">
+                  当前使用
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted mt-1.5 leading-relaxed">
+              约 70KB/张（960px 清晰版），手机竖屏清晰锐利且秒开省流量；点开大图仍可一键看原版高清。
+            </p>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              onChangeViewQuality && onChangeViewQuality('hd');
+              onToast('已切换为「高清原画」模式 ✨');
+            }}
+            className={`text-left p-4 rounded-2xl border transition ${
+              viewQuality === 'hd'
+                ? 'border-accent bg-accent-soft/70 ring-2 ring-accent/20'
+                : 'border-borderWarm bg-paper/40 hover:border-accent/50'
+            }`}
+          >
+            <div className="flex items-center justify-between">
+              <span className="font-semibold text-sm text-ink inline-flex items-center gap-1.5">
+                <Sparkles className="w-4 h-4 text-accent" />
+                高清原画
+              </span>
+              {viewQuality === 'hd' && (
+                <span className="px-2 py-0.5 rounded-full bg-accent text-white text-[10px] font-medium">
+                  当前使用
+                </span>
+              )}
+            </div>
+            <p className="text-xs text-muted mt-1.5 leading-relaxed">
+              约 250~350KB/张（2048px 高清版），直接呈现全部细节，多图合集加载时间会稍长几秒。
+            </p>
+          </button>
+        </div>
+      </section>
+
       {/* Storage & Backup Card */}
       <section className="bg-white rounded-3xl border border-borderWarm p-5 sm:p-6 space-y-4">
         <div className="flex items-center justify-between gap-3">
@@ -293,9 +370,11 @@ export default function SettingsView({
                   />
                 </div>
                 <p className="text-[11px] text-muted">
-                  明细：高清显示图 {formatBytes(storage.hdBytes)} · 缩略图{' '}
-                  {formatBytes(storage.thumbBytes)} · 保留原图 {formatBytes(storage.originalBytes)} ·
-                  数据库 {formatBytes(storage.dbBytes)}
+                  明细：高清图 {formatBytes(storage.hdBytes)} · 标清/缩略图{' '}
+                  {formatBytes((storage.stdBytes || 0) + (storage.thumbBytes || 0))} · 视频{' '}
+                  {formatBytes(storage.videoBytes || 0)}
+                  {storage.videoCount > 0 ? ` (${storage.videoCount}个)` : ''} · 保留原件{' '}
+                  {formatBytes(storage.originalBytes)} · 数据库 {formatBytes(storage.dbBytes)}
                 </p>
               </div>
             )}

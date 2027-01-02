@@ -4,3 +4,8 @@ data/
 .env
 .DS_Store
 *.log
+.hvigor/
+.idea/
+.sign/
+build/
+oh_modules/

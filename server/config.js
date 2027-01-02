@@ -38,5 +38,5 @@ module.exports = {
   DIST_DIR: path.join(ROOT_DIR, 'dist'),
   JWT_SECRET: loadOrCreateJwtSecret(),
   COOKIE_NAME: 'xiaojia_session',
-  UPLOAD_MAX_MB: Number(process.env.UPLOAD_MAX_MB || 35),
+  UPLOAD_MAX_MB: Number(process.env.UPLOAD_MAX_MB || 200),
 };

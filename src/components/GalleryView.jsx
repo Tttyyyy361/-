@@ -1,6 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
-import { Camera, Loader2 } from 'lucide-react';
+import { Camera, Loader2, Play } from 'lucide-react';
 import { api } from '../utils/api';
+import { formatDuration } from '../utils/date';
 
 export default function GalleryView({ notebookId, onOpenLightbox, refreshKey }) {
   const [photos, setPhotos] = useState([]);
@@ -109,7 +110,13 @@ export default function GalleryView({ notebookId, onOpenLightbox, refreshKey }) 
                   <div className="absolute inset-x-0 bottom-0 p-1.5 bg-gradient-to-t from-black/55 to-transparent opacity-0 group-hover:opacity-100 transition text-left">
                     <p className="text-[10px] text-white truncate">{photo.entryDate}</p>
                   </div>
-                  {photo.hasOriginal && (
+                  {photo.mediaType === 'video' && (
+                    <span className="absolute bottom-1.5 right-1.5 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/65 text-white text-[10px]">
+                      <Play className="w-2.5 h-2.5 fill-current" />
+                      {photo.duration > 0 ? formatDuration(photo.duration) : '视频'}
+                    </span>
+                  )}
+                  {photo.hasOriginal && photo.mediaType !== 'video' && (
                     <span className="absolute top-1.5 right-1.5 px-1.5 py-0.5 rounded bg-black/50 text-white text-[9px]">
                       原图
                     </span>

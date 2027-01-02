@@ -25,6 +25,7 @@ const {
 } = require('./auth');
 const {
   processUploadedPhoto,
+  ensureStandardPreview,
   formatPhotoResponse,
   deletePhotoFiles,
   getStorageStats,
@@ -39,12 +40,15 @@ const upload = multer({
     files: 20,
   },
   fileFilter: (_req, file, cb) => {
-    const okMime = file.mimetype && file.mimetype.startsWith('image/');
-    const okExt = /\.(jpe?g|png|webp|gif|heic|heif|avif)$/i.test(file.originalname || '');
+    const okMime =
+      file.mimetype && (file.mimetype.startsWith('image/') || file.mimetype.startsWith('video/'));
+    const okExt = /\.(jpe?g|png|webp|gif|heic|heif|avif|mp4|mov|m4v|webm|3gp)$/i.test(
+      file.originalname || ''
+    );
     if (okMime || okExt) {
       cb(null, true);
     } else {
-      cb(new Error('仅支持常见图片格式（JPG / PNG / WebP / HEIC / GIF）'));
+      cb(new Error('仅支持常见图片（JPG/PNG/WebP/HEIC）和视频（MP4/MOV）格式'));
     }
   },
 });
@@ -468,14 +472,14 @@ router.get('/photos', requireAuth, (req, res) => {
   });
 });
 
-router.get('/photos/:id/:variant', requireAuth, (req, res) => {
+router.get('/photos/:id/:variant', requireAuth, async (req, res) => {
   const { id, variant } = req.params;
-  if (!['thumb', 'hd', 'original'].includes(variant)) {
-    return res.status(400).json({ error: '无效的图片规格' });
+  if (!['thumb', 'std', 'hd', 'video', 'original'].includes(variant)) {
+    return res.status(400).json({ error: '无效的媒体规格' });
   }
 
   const photo = db.prepare('SELECT * FROM photos WHERE id = ?').get(id);
-  if (!photo) return res.status(404).json({ error: '照片不存在' });
+  if (!photo) return res.status(404).json({ error: '文件不存在' });
 
   // Authorization check: owner OR collection is explicitly shared
   if (photo.entry_id) {
@@ -483,42 +487,55 @@ router.get('/photos/:id/:variant', requireAuth, (req, res) => {
       .prepare('SELECT e.is_shared, n.owner_id FROM entries e JOIN notebooks n ON e.notebook_id = n.id WHERE e.id = ?')
       .get(photo.entry_id);
     if (!entry || (entry.owner_id !== req.user.id && !entry.is_shared)) {
-      return res.status(403).json({ error: '无权查看此照片' });
+      return res.status(403).json({ error: '无权查看此文件' });
     }
   } else if (photo.uploader_id !== req.user.id) {
-    return res.status(403).json({ error: '无权查看此照片' });
+    return res.status(403).json({ error: '无权查看此文件' });
   }
 
-  let relPath = photo.hd_path;
+  let absPath = null;
   let contentType = 'image/webp';
-  if (variant === 'thumb') {
-    relPath = photo.thumb_path;
+
+  if (variant === 'std') {
+    absPath = await ensureStandardPreview(photo);
+  } else if (variant === 'thumb') {
+    absPath = path.resolve(UPLOADS_DIR, photo.thumb_path);
+  } else if (variant === 'video') {
+    if (!photo.video_path) return res.status(404).json({ error: '该条目不是视频' });
+    absPath = path.resolve(UPLOADS_DIR, photo.video_path);
+    contentType = 'video/mp4';
   } else if (variant === 'original') {
-    if (!photo.original_path) {
-      relPath = photo.hd_path;
-    } else {
-      relPath = photo.original_path;
-      contentType = photo.mime_type || 'application/octet-stream';
-    }
+    const rel = photo.original_path || photo.video_path || photo.hd_path;
+    absPath = path.resolve(UPLOADS_DIR, rel);
+    contentType = photo.original_path
+      ? photo.mime_type || 'application/octet-stream'
+      : photo.video_path
+      ? 'video/mp4'
+      : 'image/webp';
+  } else {
+    absPath = path.resolve(UPLOADS_DIR, photo.hd_path);
   }
 
-  const absPath = path.resolve(UPLOADS_DIR, relPath);
-  if (!absPath.startsWith(UPLOADS_DIR) || !fs.existsSync(absPath)) {
-    return res.status(404).json({ error: '照片文件缺失' });
+  if (!absPath || !absPath.startsWith(UPLOADS_DIR) || !fs.existsSync(absPath)) {
+    return res.status(404).json({ error: '媒体文件缺失' });
   }
 
   res.setHeader('Content-Type', contentType);
   res.setHeader('Cache-Control', 'private, max-age=31536000, immutable');
   if (req.query.download === '1') {
     const ext = path.extname(absPath);
-    const base = path.basename(photo.original_filename || photo.id, path.extname(photo.original_filename || ''));
+    const base = path.basename(
+      photo.original_filename || photo.id,
+      path.extname(photo.original_filename || '')
+    );
     const dlName = `${base}${ext}`;
     res.setHeader(
       'Content-Disposition',
       `attachment; filename*=UTF-8''${encodeURIComponent(dlName)}`
     );
   }
-  fs.createReadStream(absPath).pipe(res);
+  // res.sendFile natively handles HTTP 206 Range requests required by iOS & HarmonyOS <video>
+  res.sendFile(absPath);
 });
 
 router.delete('/photos/:id', requireAuth, requireWriter, (req, res) => {
@@ -1388,18 +1405,14 @@ router.get('/backup/mine', requireAuth, async (req, res) => {
     if (photos.length > 0) {
       lines.push('## 照片', '');
       for (const p of photos) {
-        const bestRel = p.original_path || p.hd_path;
+        const bestRel = p.original_path || p.video_path || p.hd_path;
         lines.push(`![${p.original_filename || p.id}](../../photos/${bestRel})`);
-        const hdAbs = path.resolve(UPLOADS_DIR, p.hd_path);
-        if (fs.existsSync(hdAbs) && !addedPhotoPaths.has(p.hd_path)) {
-          addedPhotoPaths.add(p.hd_path);
-          archive.file(hdAbs, { name: `photos/${p.hd_path}` });
-        }
-        if (p.original_path) {
-          const origAbs = path.resolve(UPLOADS_DIR, p.original_path);
-          if (fs.existsSync(origAbs) && !addedPhotoPaths.has(p.original_path)) {
-            addedPhotoPaths.add(p.original_path);
-            archive.file(origAbs, { name: `photos/${p.original_path}` });
+        for (const rel of [p.hd_path, p.video_path, p.original_path]) {
+          if (!rel || addedPhotoPaths.has(rel)) continue;
+          const abs = path.resolve(UPLOADS_DIR, rel);
+          if (fs.existsSync(abs)) {
+            addedPhotoPaths.add(rel);
+            archive.file(abs, { name: `photos/${rel}` });
           }
         }
       }
@@ -1510,17 +1523,14 @@ router.get('/admin/backup', requireAuth, requireAdmin, async (_req, res) => {
     });
   }
 
-  // 4. All photo files (HD + original, skip thumbs to keep backup lean & clean)
+  // 4. All media files (HD + video + original)
   const allPhotos = db.prepare('SELECT * FROM photos WHERE entry_id IS NOT NULL').all();
   for (const p of allPhotos) {
-    const hdAbs = path.resolve(UPLOADS_DIR, p.hd_path);
-    if (fs.existsSync(hdAbs)) {
-      archive.file(hdAbs, { name: `photos/${p.hd_path}` });
-    }
-    if (p.original_path) {
-      const origAbs = path.resolve(UPLOADS_DIR, p.original_path);
-      if (fs.existsSync(origAbs)) {
-        archive.file(origAbs, { name: `photos/${p.original_path}` });
+    for (const rel of [p.hd_path, p.video_path, p.original_path]) {
+      if (!rel) continue;
+      const abs = path.resolve(UPLOADS_DIR, rel);
+      if (fs.existsSync(abs)) {
+        archive.file(abs, { name: `photos/${rel}` });
       }
     }
   }

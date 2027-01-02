@@ -95,6 +95,13 @@ export function formatBytes(bytes) {
   return `${val >= 100 || i === 0 ? Math.round(val) : val.toFixed(1)} ${units[i]}`;
 }
 
+export function formatDuration(seconds) {
+  const s = Math.max(0, Math.round(Number(seconds) || 0));
+  const mins = Math.floor(s / 60);
+  const rem = s % 60;
+  return `${mins}:${String(rem).padStart(2, '0')}`;
+}
+
 export const MOOD_OPTIONS = [
   { value: '开心', emoji: '😊' },
   { value: '温馨', emoji: '🥰' },

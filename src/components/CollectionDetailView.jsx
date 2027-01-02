@@ -10,15 +10,17 @@ import {
   Lock,
   MapPin,
   Pin,
+  Play,
   Rows3,
   SlidersHorizontal,
   Sparkles,
   Star,
   Trash2,
   Users,
+  Zap,
 } from 'lucide-react';
 import { api } from '../utils/api';
-import { computeBabyAge, formatDateRange, MOOD_OPTIONS } from '../utils/date';
+import { computeBabyAge, formatDateRange, formatDuration, MOOD_OPTIONS } from '../utils/date';
 
 const MOOD_EMOJI = Object.fromEntries(MOOD_OPTIONS.map((m) => [m.value, m.emoji]));
 
@@ -26,6 +28,8 @@ export default function CollectionDetailView({
   entry,
   currentUser,
   settings,
+  viewQuality = 'std',
+  onChangeViewQuality,
   onBack,
   onUpdated,
   onEdit,
@@ -34,7 +38,7 @@ export default function CollectionDetailView({
   onOpenLightbox,
   onToast,
 }) {
-  const [viewMode, setViewMode] = useState('seamless'); // 'seamless' (default!) | 'grid'
+  const [viewMode, setViewMode] = useState('seamless'); // 'seamless' | 'grid'
   const [managePhotos, setManagePhotos] = useState(false);
   const [keepOriginal, setKeepOriginal] = useState(Boolean(settings?.defaultKeepOriginal));
   const [uploading, setUploading] = useState(false);
@@ -43,10 +47,20 @@ export default function CollectionDetailView({
 
   const cameraRef = useRef(null);
   const galleryRef = useRef(null);
+  const edgeSwipeStart = useRef(null);
 
   const isOwner = currentUser && currentUser.id === entry.authorId;
   const canModify = Boolean(isOwner);
   const canDelete = Boolean(isOwner);
+
+  const babyAgeLabel =
+    entry.isBabyBook && settings?.babyBirthday
+      ? computeBabyAge(settings.babyBirthday, entry.entryDate, settings.babyName || '宝宝')
+      : '';
+
+  const photos = entry.photos || [];
+  const videoCount = photos.filter((p) => p.mediaType === 'video').length;
+  const imageCount = photos.length - videoCount;
 
   async function handleToggleShare() {
     if (!isOwner || togglingShare) return;
@@ -63,13 +77,6 @@ export default function CollectionDetailView({
     }
   }
 
-  const babyAgeLabel =
-    entry.isBabyBook && settings?.babyBirthday
-      ? computeBabyAge(settings.babyBirthday, entry.entryDate, settings.babyName || '宝宝')
-      : '';
-
-  const photos = entry.photos || [];
-
   async function handleAppendFiles(fileList) {
     const files = Array.from(fileList || []);
     if (files.length === 0) return;
@@ -83,10 +90,10 @@ export default function CollectionDetailView({
       if (newIds.length > 0) {
         const res = await api.appendEntryPhotos(entry.id, newIds);
         onUpdated(res.entry);
-        onToast(`已追加 ${newIds.length} 张高清照片到本合集 ✨`);
+        onToast(`已追加 ${newIds.length} 项照片/视频到本合集 ✨`);
       }
     } catch (err) {
-      onToast(err.message || '追加照片失败', 'error');
+      onToast(err.message || '追加失败', 'error');
     } finally {
       setUploading(false);
       setUploadProgress(0);
@@ -106,35 +113,86 @@ export default function CollectionDetailView({
   }
 
   async function handleRemovePhoto(photo) {
-    if (!window.confirm('确定从本合集中删除这张照片吗？')) return;
+    if (!window.confirm('确定从本合集中删除这项内容吗？')) return;
     try {
       await api.deletePhoto(photo.id);
       const refreshed = await api.getEntry(entry.id);
       onUpdated(refreshed.entry);
-      onToast('照片已移除');
+      onToast('已移除');
     } catch (err) {
       onToast(err.message, 'error');
     }
   }
 
+  // Left-edge right-swipe gesture to go back smoothly on mobile screens
+  function handleTouchStart(e) {
+    if (e.touches.length !== 1) return;
+    const t = e.touches[0];
+    if (t.clientX <= 42) {
+      edgeSwipeStart.current = { x: t.clientX, y: t.clientY };
+    } else {
+      edgeSwipeStart.current = null;
+    }
+  }
+
+  function handleTouchEnd(e) {
+    if (!edgeSwipeStart.current) return;
+    const t = e.changedTouches[0];
+    const dx = t.clientX - edgeSwipeStart.current.x;
+    const dy = Math.abs(t.clientY - edgeSwipeStart.current.y);
+    edgeSwipeStart.current = null;
+    if (dx > 70 && dy < 55) {
+      onBack();
+    }
+  }
+
   return (
-    <div className="space-y-4 pb-10">
+    <div
+      className="space-y-4 pb-10"
+      onTouchStart={handleTouchStart}
+      onTouchEnd={handleTouchEnd}
+    >
       {/* Sticky Minimal Top Bar */}
       <div className="sticky top-[57px] lg:top-0 z-20 -mx-4 sm:-mx-6 px-4 sm:px-6 py-2.5 bg-paper/92 backdrop-blur-md border-b border-borderWarm/70 flex items-center justify-between gap-2">
         <button
           onClick={onBack}
-          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-borderWarm hover:border-accent text-xs sm:text-sm font-medium text-ink transition"
+          className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white border border-borderWarm hover:border-accent text-xs sm:text-sm font-medium text-ink transition shrink-0"
         >
           <ArrowLeft className="w-4 h-4" />
-          <span>返回合集</span>
+          <span>返回</span>
         </button>
 
-        <div className="flex items-center gap-1.5">
+        <div className="flex items-center gap-1.5 flex-wrap justify-end">
+          {/* Quick SD / HD viewing toggle */}
+          {imageCount > 0 && onChangeViewQuality && (
+            <button
+              onClick={() => onChangeViewQuality(viewQuality === 'hd' ? 'std' : 'hd')}
+              className={`inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full border text-xs font-medium transition ${
+                viewQuality === 'hd'
+                  ? 'bg-accent-soft border-accent/40 text-accent'
+                  : 'bg-white border-borderWarm text-ink hover:border-sage'
+              }`}
+              title="切换浏览画质（标清秒开 / 高清原画）"
+            >
+              {viewQuality === 'hd' ? (
+                <>
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>高清</span>
+                </>
+              ) : (
+                <>
+                  <Zap className="w-3.5 h-3.5 text-sage" />
+                  <span>标清</span>
+                </>
+              )}
+            </button>
+          )}
+
           {photos.length > 0 && (
             <button
               onClick={() => setViewMode((m) => (m === 'seamless' ? 'grid' : 'seamless'))}
               className="inline-flex items-center gap-1 px-2.5 py-1.5 rounded-full bg-white border border-borderWarm hover:border-accent text-xs text-ink transition"
-              title={viewMode === 'seamless' ? '切换紧凑网格' : '切换无缝长图'}
+              title={viewMode === 'seamless' ? '切换紧凑网格' : '切换长图浏览'}
             >
               {viewMode === 'seamless' ? (
                 <>
@@ -144,7 +202,7 @@ export default function CollectionDetailView({
               ) : (
                 <>
                   <Rows3 className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">无缝</span>
+                  <span className="hidden sm:inline">长图</span>
                 </>
               )}
             </button>
@@ -168,10 +226,10 @@ export default function CollectionDetailView({
                       ? 'bg-ink text-white border-ink'
                       : 'bg-white border-borderWarm hover:border-accent text-ink'
                   }`}
-                  title="管理封面/删图"
+                  title="管理封面/删除"
                 >
                   <SlidersHorizontal className="w-3.5 h-3.5" />
-                  <span className="hidden sm:inline">{managePhotos ? '完成' : '管理照片'}</span>
+                  <span className="hidden sm:inline">{managePhotos ? '完成' : '管理'}</span>
                 </button>
               )}
               <button
@@ -196,11 +254,11 @@ export default function CollectionDetailView({
         </div>
       </div>
 
-      {/* Hidden inputs for quick-append */}
+      {/* Hidden inputs supporting BOTH photos & videos */}
       <input
         ref={cameraRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         capture="environment"
         className="hidden"
         onChange={(e) => handleAppendFiles(e.target.files)}
@@ -208,7 +266,7 @@ export default function CollectionDetailView({
       <input
         ref={galleryRef}
         type="file"
-        accept="image/*"
+        accept="image/*,video/*"
         multiple
         className="hidden"
         onChange={(e) => handleAppendFiles(e.target.files)}
@@ -220,7 +278,7 @@ export default function CollectionDetailView({
           <div className="flex items-center justify-between text-xs text-accent font-medium">
             <span className="flex items-center gap-1.5">
               <Loader2 className="w-4 h-4 animate-spin" />
-              正在上传并追加高清照片...
+              正在上传并处理（视频转码约需几秒）...
             </span>
             <span>{uploadProgress}%</span>
           </div>
@@ -274,7 +332,13 @@ export default function CollectionDetailView({
               {MOOD_EMOJI[entry.mood] || '✨'} {entry.mood}
             </span>
           )}
-          <span>共 {photos.length} 张照片</span>
+          <span>
+            {videoCount > 0 && imageCount > 0
+              ? `共 ${imageCount} 张照片 · ${videoCount} 个视频`
+              : videoCount > 0
+              ? `共 ${videoCount} 个视频`
+              : `共 ${imageCount} 张照片`}
+          </span>
         </div>
 
         {entry.content && (
@@ -334,9 +398,7 @@ export default function CollectionDetailView({
             </div>
             <span
               className={`px-3.5 py-1.5 rounded-full text-xs font-semibold shrink-0 ${
-                entry.isShared
-                  ? 'bg-white/20 text-white'
-                  : 'bg-sage text-white'
+                entry.isShared ? 'bg-white/20 text-white' : 'bg-sage text-white'
               }`}
             >
               {togglingShare ? '切换中...' : entry.isShared ? '取消共享' : '一键共享'}
@@ -345,15 +407,15 @@ export default function CollectionDetailView({
         ) : (
           <div className="mt-2 px-4 py-3 rounded-2xl bg-sage-soft border border-sage/25 text-sage flex items-center gap-2.5 text-xs sm:text-sm font-medium">
             <Users className="w-4 h-4 shrink-0" />
-            <span>由「{entry.authorName}」共享给家人的合集（仅浏览与下载高清图）</span>
+            <span>由「{entry.authorName}」共享给家人的合集（仅浏览与下载）</span>
           </div>
         )}
       </section>
 
-      {/* Seamless Distraction-Free Photo Stream */}
+      {/* Airy Distraction-Free Photo & Video Stream */}
       {photos.length === 0 ? (
         <div className="bg-white rounded-3xl border border-dashed border-borderWarm p-10 text-center space-y-3">
-          <p className="text-sm text-muted">这个合集还没有放照片</p>
+          <p className="text-sm text-muted">这个合集还没有放照片或视频</p>
           {canModify && (
             <div className="flex items-center justify-center gap-2.5">
               <button
@@ -361,14 +423,14 @@ export default function CollectionDetailView({
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-accent text-white text-xs font-medium"
               >
                 <Camera className="w-3.5 h-3.5" />
-                <span>拍照添加</span>
+                <span>拍照/录视频</span>
               </button>
               <button
                 onClick={() => galleryRef.current?.click()}
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-paper border border-borderWarm text-ink text-xs font-medium"
               >
                 <ImagePlus className="w-3.5 h-3.5" />
-                <span>从相册选图</span>
+                <span>从相册选择</span>
               </button>
             </div>
           )}
@@ -377,6 +439,7 @@ export default function CollectionDetailView({
         <div className="grid grid-cols-2 sm:grid-cols-3 gap-2 sm:gap-2.5">
           {photos.map((photo, idx) => {
             const isCover = photo.id === entry.coverPhotoId;
+            const isVideo = photo.mediaType === 'video';
             return (
               <div
                 key={photo.id}
@@ -393,6 +456,12 @@ export default function CollectionDetailView({
                     loading="lazy"
                     className="w-full h-full object-cover group-hover:scale-[1.03] transition duration-300"
                   />
+                  {isVideo && (
+                    <span className="absolute bottom-2 right-2 inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-medium">
+                      <Play className="w-3 h-3 fill-current" />
+                      {photo.duration > 0 ? formatDuration(photo.duration) : '视频'}
+                    </span>
+                  )}
                 </button>
                 {managePhotos && canModify && (
                   <div className="absolute top-2 right-2 flex items-center gap-1">
@@ -410,7 +479,7 @@ export default function CollectionDetailView({
                       type="button"
                       onClick={() => handleRemovePhoto(photo)}
                       className="p-1.5 rounded-full bg-black/65 text-white hover:bg-red-600 transition"
-                      title="删除照片"
+                      title="删除"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -426,24 +495,37 @@ export default function CollectionDetailView({
           })}
         </div>
       ) : (
-        /* Airy Magazine-Style Photo Roll (Clean breathing room, zero clutter) */
+        /* Airy Magazine-Style Photo & Video Roll */
         <div className="flex flex-col gap-3.5 sm:gap-5">
           {photos.map((photo, idx) => {
             const isCover = photo.id === entry.coverPhotoId;
+            const isVideo = photo.mediaType === 'video' || Boolean(photo.videoUrl);
+            const imgUrl = viewQuality === 'hd' ? photo.hdUrl : photo.stdUrl || photo.hdUrl;
+
             return (
               <div
                 key={photo.id}
                 className="relative group rounded-2xl sm:rounded-3xl overflow-hidden bg-white shadow-[0_3px_16px_rgba(44,38,35,0.06)]"
               >
-                <img
-                  src={photo.hdUrl}
-                  alt=""
-                  loading={idx < 2 ? 'eager' : 'lazy'}
-                  onClick={() => onOpenLightbox(photos, idx)}
-                  className="w-full h-auto block cursor-zoom-in select-none"
-                />
+                {isVideo ? (
+                  <video
+                    src={photo.videoUrl}
+                    poster={photo.hdUrl}
+                    controls
+                    playsInline
+                    preload="metadata"
+                    className="w-full max-h-[75vh] bg-black block"
+                  />
+                ) : (
+                  <img
+                    src={imgUrl}
+                    alt=""
+                    loading={idx < 2 ? 'eager' : 'lazy'}
+                    onClick={() => onOpenLightbox(photos, idx)}
+                    className="w-full h-auto block cursor-zoom-in select-none"
+                  />
+                )}
 
-                {/* Zero clutter during normal viewing; only appears in Manage Mode or desktop hover */}
                 {canModify && (
                   <div
                     className={`absolute top-3 right-3 flex items-center gap-1.5 transition-opacity ${
@@ -477,7 +559,7 @@ export default function CollectionDetailView({
                         handleRemovePhoto(photo);
                       }}
                       className="p-1.5 rounded-full bg-black/60 hover:bg-red-600 text-white backdrop-blur-sm transition"
-                      title="删除这张照片"
+                      title="删除"
                     >
                       <Trash2 className="w-3.5 h-3.5" />
                     </button>
@@ -494,7 +576,7 @@ export default function CollectionDetailView({
         <section className="pt-2 flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3 bg-white rounded-3xl border border-borderWarm p-4">
           <label className="inline-flex items-center gap-1.5 text-xs text-muted cursor-pointer">
             <Sparkles className="w-3.5 h-3.5 text-accent" />
-            <span>追加时保留 100% 原图</span>
+            <span>追加时保留 100% 原文件</span>
             <input
               type="checkbox"
               checked={keepOriginal}
@@ -510,7 +592,7 @@ export default function CollectionDetailView({
               className="inline-flex items-center justify-center gap-1.5 px-4 py-2 rounded-full bg-accent-soft hover:bg-accent/15 text-accent text-xs sm:text-sm font-medium transition"
             >
               <Camera className="w-4 h-4" />
-              <span>拍照追加</span>
+              <span>拍图/录视频</span>
             </button>
             <button
               type="button"

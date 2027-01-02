@@ -10,6 +10,7 @@ import {
   Lock,
   MapPin,
   Pin,
+  Play,
   Sparkles,
   Star,
   Tag,
@@ -19,7 +20,7 @@ import {
 import { api } from '../utils/api';
 import {
   computeBabyAge,
-  formatBytes,
+  formatDuration,
   getTodayStr,
   MOOD_OPTIONS,
   WEATHER_OPTIONS,
@@ -278,7 +279,7 @@ export default function EntryComposerModal({
                 className="flex items-center justify-center gap-2 py-3 rounded-xl bg-accent-soft hover:bg-accent/15 text-accent font-medium text-sm transition"
               >
                 <Camera className="w-4 h-4" />
-                <span>随手拍照</span>
+                <span>拍照 / 录视频</span>
               </button>
               <button
                 type="button"
@@ -287,14 +288,14 @@ export default function EntryComposerModal({
                 className="flex items-center justify-center gap-2 py-3 rounded-xl bg-paper hover:bg-borderWarm/50 text-ink font-medium text-sm border border-borderWarm transition"
               >
                 <ImagePlus className="w-4 h-4 text-sage" />
-                <span>批量选图入合集</span>
+                <span>选照片 / 视频</span>
               </button>
             </div>
 
             <input
               ref={cameraInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               capture="environment"
               className="hidden"
               onChange={(e) => handleFilesSelected(e.target.files)}
@@ -302,7 +303,7 @@ export default function EntryComposerModal({
             <input
               ref={galleryInputRef}
               type="file"
-              accept="image/*"
+              accept="image/*,video/*"
               multiple
               className="hidden"
               onChange={(e) => handleFilesSelected(e.target.files)}
@@ -312,9 +313,9 @@ export default function EntryComposerModal({
               <span className="flex items-center gap-1.5">
                 <Sparkles className="w-3.5 h-3.5 text-accent" />
                 <span>
-                  保留 100% 未压缩原图
+                  保留 100% 原始大文件
                   <span className="hidden sm:inline text-muted/80">
-                    （默认自动存 2048px 高清省空间图约 250KB）
+                    （默认自动省空间优化：照片约 250KB、视频转 720p 秒播）
                   </span>
                 </span>
               </span>
@@ -331,7 +332,7 @@ export default function EntryComposerModal({
                 <div className="flex items-center justify-between text-xs text-accent">
                   <span className="flex items-center gap-1.5">
                     <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                    正在上传并生成高清图...
+                    正在上传并优化画质（视频转码约需几秒）...
                   </span>
                   <span>{uploadProgress}%</span>
                 </div>
@@ -365,6 +366,12 @@ export default function EntryComposerModal({
                           alt=""
                           className="w-full h-full object-cover"
                         />
+                        {photo.mediaType === 'video' && (
+                          <span className="absolute bottom-1 left-1 inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded bg-black/65 text-white text-[9px]">
+                            <Play className="w-2.5 h-2.5 fill-current" />
+                            {photo.duration > 0 ? formatDuration(photo.duration) : '视频'}
+                          </span>
+                        )}
                         <button
                           type="button"
                           onClick={() => setCoverPhotoId(photo.id)}

@@ -21,20 +21,19 @@ if ! echo "$PUBLIC_IP" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+\.[0-9]+$'; then
 fi
 
 echo "👉 目标公网 IP: ${PUBLIC_IP}"
-echo "⚠️  请确保阿里云安全组入方向已同时放行 80 和 443 端口！"
 
 mkdir -p "$WEBROOT" "$SSL_DIR"
 export DEBIAN_FRONTEND=noninteractive
-apt-get install -y -qq curl socat cron openssl
+apt-get install -y -qq curl socat cron openssl git
 
-# 1. 先配置 80 端口放行 ACME HTTP-01 验证目录（不中断现有服务）
+# 1. 先配置 80 端口放行 ACME HTTP-01 验证目录（保持现有 HTTP 服务不中断）
 cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<EOF
 server {
     listen 80 default_server;
     listen [::]:80 default_server;
     server_name _;
 
-    client_max_body_size 120M;
+    client_max_body_size 300M;
 
     location ^~ /.well-known/acme-challenge/ {
         root ${WEBROOT};
@@ -58,22 +57,22 @@ rm -f /etc/nginx/sites-enabled/default
 ln -sf "/etc/nginx/sites-available/${SERVICE_NAME}" "/etc/nginx/sites-enabled/${SERVICE_NAME}"
 nginx -t && systemctl reload nginx
 
-# 2. 安装 acme.sh（带国内友好的 git 备选源）
+# 2. 通过国内 Gitee 镜像安装 acme.sh（避免 get.acme.sh 被网络重置）
 if [ ! -x /root/.acme.sh/acme.sh ]; then
-  echo "[1/3] 安装 acme.sh 自动证书工具..."
-  curl -fsSL https://get.acme.sh | sh -s email="admin@xiaojia.local" || {
-    git clone --depth 1 https://gitee.com/neilpang/acme.sh.git /tmp/acme.sh-src
-    cd /tmp/acme.sh-src && ./acme.sh --install -m "admin@xiaojia.local"
-    rm -rf /tmp/acme.sh-src
-  }
+  echo "[1/3] 从国内 Gitee 源安装 acme.sh..."
+  rm -rf /tmp/acme.sh-src
+  git clone --depth 1 https://gitee.com/neilpang/acme.sh.git /tmp/acme.sh-src || \
+    git clone --depth 1 https://github.com/acmesh-official/acme.sh.git /tmp/acme.sh-src
+  (cd /tmp/acme.sh-src && ./acme.sh --install)
+  rm -rf /tmp/acme.sh-src
 fi
 
-# 3. 向 Let's Encrypt 申请官方免费 IP 证书（shortlived 6天周期，acme.sh 自动每 3 天续期）
+# 3. 申请 Let's Encrypt 官方免费公网 IP 证书（shortlived 6天周期，自动每 3 天续期）
 echo "[2/3] 正在申请 Let's Encrypt 免费公网 IP HTTPS 证书..."
 /root/.acme.sh/acme.sh --set-default-ca --server letsencrypt
 /root/.acme.sh/acme.sh --issue \
   -d "${PUBLIC_IP}" \
-  -w "${WEBROOT}" \
+  --webroot "${WEBROOT}" \
   --server letsencrypt \
   --cert-profile shortlived \
   --days 3 \
@@ -84,7 +83,7 @@ echo "[2/3] 正在申请 Let's Encrypt 免费公网 IP HTTPS 证书..."
   --fullchain-file "${SSL_DIR}/fullchain.pem" \
   --reloadcmd "systemctl reload nginx"
 
-# 4. 写入 Nginx HTTPS 配置（HTTP 自动跳转 HTTPS + 大文件上传 120M）
+# 4. 写入 Nginx HTTPS 配置（80 自动跳 443 + 120M 上传限制）
 echo "[3/3] 配置 Nginx 443 端口 HTTPS 并开启自动跳转..."
 cat > "/etc/nginx/sites-available/${SERVICE_NAME}" <<EOF
 server {
@@ -103,8 +102,9 @@ server {
 }
 
 server {
-    listen 443 ssl http2 default_server;
-    listen [::]:443 ssl http2 default_server;
+    listen 443 ssl default_server;
+    listen [::]:443 ssl default_server;
+    http2 on;
     server_name _;
 
     ssl_certificate     ${SSL_DIR}/fullchain.pem;
@@ -114,7 +114,7 @@ server {
     ssl_session_cache   shared:SSL:10m;
     ssl_session_timeout 10m;
 
-    client_max_body_size 120M;
+    client_max_body_size 300M;
 
     location / {
         proxy_pass http://127.0.0.1:3000;

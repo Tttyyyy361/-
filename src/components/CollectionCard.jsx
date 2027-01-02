@@ -1,5 +1,5 @@
 import React from 'react';
-import { Calendar, Camera, Lock, MapPin, Pin, Users } from 'lucide-react';
+import { Calendar, Camera, Film, Lock, MapPin, Pin, Users } from 'lucide-react';
 import { computeBabyAge, formatDateRange, MOOD_OPTIONS } from '../utils/date';
 
 const MOOD_EMOJI = Object.fromEntries(MOOD_OPTIONS.map((m) => [m.value, m.emoji]));
@@ -21,6 +21,7 @@ export default function CollectionCard({
 
   const isOwner = currentUser && currentUser.id === entry.authorId;
   const photoCount = entry.photoCount ?? (entry.photos ? entry.photos.length : 0);
+  const videoCount = (entry.photos || []).filter((p) => p.mediaType === 'video').length;
   const babyAgeLabel =
     entry.isBabyBook && settings?.babyBirthday
       ? computeBabyAge(settings.babyBirthday, entry.entryDate, settings.babyName || '宝宝')
@@ -83,8 +84,14 @@ export default function CollectionCard({
 
           {photoCount > 0 && (
             <span className="inline-flex items-center gap-1 px-2.5 py-1 rounded-full bg-black/50 backdrop-blur-sm text-white text-[11px] font-medium shrink-0">
-              <Camera className="w-3 h-3" />
-              <span>{photoCount} 张</span>
+              {videoCount > 0 ? <Film className="w-3 h-3" /> : <Camera className="w-3 h-3" />}
+              <span>
+                {videoCount > 0 && photoCount > videoCount
+                  ? `${photoCount - videoCount}图 ${videoCount}视频`
+                  : videoCount > 0
+                  ? `${videoCount} 个视频`
+                  : `${photoCount} 张`}
+              </span>
             </span>
           )}
         </div>
